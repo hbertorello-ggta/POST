@@ -4,6 +4,7 @@ import { pool, query } from './db.js';
 import { migrate } from './migrate.js';
 import { createZabbixClient, ZabbixError } from './zabbix.js';
 import { classify, matchesCondition, validateRules } from './classify.js';
+import { fetchHostDetailTelemetry, fetchHostHistory, fetchLiveDashboard, fetchZabbixItemValues } from './zabbixData.js';
 
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
 const zabbix = createZabbixClient(config.zabbix);
@@ -241,6 +242,145 @@ app.get('/api/sites/:code/hosts', async (req, reply) => {
   if (q.category) hosts = hosts.filter((h) => h.category === q.category);
 
   return { site: code, count: hosts.length, summary, hosts };
+});
+
+// ---- Configuracion de monitoreo persistida por usuario ----
+app.get('/api/me/config', async (req) => {
+  if (!config.databaseUrl) return { config: null };
+  const { rows } = await query(
+    "SELECT value FROM user_settings WHERE user_id = $1 AND key = 'monitoring_config'",
+    [getUser(req)]
+  );
+  return { config: rows[0]?.value ?? null };
+});
+
+app.put('/api/me/config', async (req, reply) => {
+  if (!config.databaseUrl) return { ok: true, persisted: false };
+  const payload = req.body;
+  if (!payload || typeof payload !== 'object') return bad(reply, 'Configuracion invalida');
+  const user = getUser(req);
+  await query(
+    `INSERT INTO user_settings(user_id, key, value) VALUES ($1, 'monitoring_config', $2::jsonb)
+     ON CONFLICT (user_id, key) DO UPDATE SET value = $2::jsonb, updated_at = now()`,
+    [user, JSON.stringify(payload)]
+  );
+  // Sincroniza tambien user_sites con los codigos validos que existan en la tabla sites.
+  if (Array.isArray(payload.enabledSites)) {
+    const validSites = new Set((await query('SELECT code FROM sites')).rows.map((r) => r.code));
+    const syncCodes = payload.enabledSites
+      .map((c) => String(c).toUpperCase())
+      .filter((c) => validSites.has(c));
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM user_sites WHERE user_id = $1', [user]);
+      for (const [i, c] of syncCodes.entries()) {
+        await client.query('INSERT INTO user_sites(user_id,site_code,position) VALUES ($1,$2,$3)', [user, c, i]);
+      }
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+  return { ok: true, persisted: true };
+});
+
+// ---- Datos en tiempo real de Zabbix (dashboard, telemetria e historico) ----
+app.get('/api/zabbix/dashboard', async (req) => {
+  const force = flag(req.query?.force);
+  const user = getUser(req);
+  let dbSites = [];
+  let categories = [];
+  let hostConfigs = [];
+  let userSiteCodes = [];
+
+  if (config.databaseUrl) {
+    const [sitesRes, catRes, cfgRes, userSitesRes] = await Promise.all([
+      query('SELECT code, name, location, active, sort_order FROM sites ORDER BY sort_order, code'),
+      loadCategories(),
+      query('SELECT hostid, display_name, category_code, criticality, hidden FROM host_config WHERE user_id = $1', [user]),
+      query('SELECT site_code FROM user_sites WHERE user_id = $1 ORDER BY position', [user]),
+    ]);
+    dbSites = sitesRes.rows;
+    categories = catRes;
+    hostConfigs = cfgRes.rows;
+    userSiteCodes = userSitesRes.rows.map((r) => r.site_code);
+  }
+
+  return fetchLiveDashboard(zabbix, { dbSites, categories, hostConfigs, userSiteCodes, force });
+});
+
+app.get('/api/hosts/:hostid/telemetry', async (req, reply) => {
+  const { hostid } = req.params;
+  if (!HOSTID_RE.test(hostid)) return bad(reply, 'hostid invalido');
+  return fetchHostDetailTelemetry(zabbix, hostid);
+});
+
+app.get('/api/hosts/:hostid/history', async (req, reply) => {
+  const { hostid } = req.params;
+  if (!HOSTID_RE.test(hostid)) return bad(reply, 'hostid invalido');
+  const period = String(req.query?.period ?? '24h');
+  const itemid = req.query?.itemid ? String(req.query.itemid) : null;
+  return fetchHostHistory(zabbix, hostid, period, itemid);
+});
+
+// ---- Topologias 3D personalizadas por sitio ----
+app.get('/api/sites/:code/topology', async (req, reply) => {
+  const code = String(req.params.code ?? '').toUpperCase();
+  if (!CODE_RE.test(code)) return bad(reply, 'Codigo de sitio invalido');
+  if (!config.databaseUrl) return { site: code, nodes: null, links: null, persisted: false };
+  const { rows } = await query(
+    'SELECT nodes, links, updated_at FROM site_topologies WHERE user_id = $1 AND site_code = $2',
+    [getUser(req), code]
+  );
+  if (rows.length === 0) return { site: code, nodes: null, links: null, persisted: false };
+  return {
+    site: code,
+    nodes: Array.isArray(rows[0].nodes) ? rows[0].nodes : [],
+    links: Array.isArray(rows[0].links) ? rows[0].links : [],
+    updatedAt: rows[0].updated_at,
+    persisted: true,
+  };
+});
+
+app.put('/api/sites/:code/topology', async (req, reply) => {
+  const code = String(req.params.code ?? '').toUpperCase();
+  if (!CODE_RE.test(code)) return bad(reply, 'Codigo de sitio invalido');
+  const { nodes, links } = req.body ?? {};
+  if (!Array.isArray(nodes) || !Array.isArray(links)) {
+    return bad(reply, 'Se esperaba { nodes: [...], links: [...] }');
+  }
+  if (!config.databaseUrl) return { ok: true, site: code, persisted: false };
+  const { rows } = await query(
+    `INSERT INTO site_topologies(user_id, site_code, nodes, links)
+     VALUES ($1, $2, $3::jsonb, $4::jsonb)
+     ON CONFLICT (user_id, site_code)
+     DO UPDATE SET nodes = $3::jsonb, links = $4::jsonb, updated_at = now()
+     RETURNING updated_at`,
+    [getUser(req), code, JSON.stringify(nodes), JSON.stringify(links)]
+  );
+  return { ok: true, site: code, persisted: true, updatedAt: rows[0]?.updated_at };
+});
+
+app.delete('/api/sites/:code/topology', async (req, reply) => {
+  const code = String(req.params.code ?? '').toUpperCase();
+  if (!CODE_RE.test(code)) return bad(reply, 'Codigo de sitio invalido');
+  if (config.databaseUrl) {
+    await query('DELETE FROM site_topologies WHERE user_id = $1 AND site_code = $2', [getUser(req), code]);
+  }
+  return reply.code(204).send();
+});
+
+// ---- Lectura en lote de items Zabbix (para nodos y lineas de topologia) ----
+app.post('/api/zabbix/items/values', async (req, reply) => {
+  const itemIds = req.body?.itemIds;
+  const force = Boolean(req.body?.force);
+  if (!Array.isArray(itemIds)) return bad(reply, 'Se esperaba { itemIds: [...] }');
+  if (!zabbix.configured) return { items: [], fetchedAt: new Date().toISOString(), unconfigured: true };
+  return fetchZabbixItemValues(zabbix, itemIds, force);
 });
 
 const start = async () => {

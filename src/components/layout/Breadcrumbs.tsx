@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronRight, Home, Building2, Layers, Cpu, Server } from 'lucide-react';
+import { ChevronRight, Home, Building2, Layers, Cpu, Server, Palette, Settings } from 'lucide-react';
 import { Site, FunctionalArea, DeviceCategory, Device } from '../../types/monitoring';
 
 interface BreadcrumbsProps {
@@ -9,6 +9,8 @@ interface BreadcrumbsProps {
   currentDevice?: Device;
   isGlobalAreaView?: boolean;
   isTopologyView?: boolean;
+  isThemesView?: boolean;
+  isSettingsView?: boolean;
   onNavigateHome: () => void;
   onNavigateSite?: (siteId: string) => void;
   onNavigateArea?: (areaId: string) => void;
@@ -22,45 +24,71 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
   currentDevice,
   isGlobalAreaView,
   isTopologyView,
+  isThemesView,
+  isSettingsView,
   onNavigateHome,
   onNavigateSite,
   onNavigateArea,
   onNavigateCategory,
 }) => {
   return (
-    <nav className="w-full bg-slate-950/40 border-b border-slate-800/50 py-2.5 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-7xl mx-auto flex items-center gap-1.5 text-xs text-slate-400 overflow-x-auto whitespace-nowrap scrollbar-none">
+    <nav className="w-full theme-breadcrumbs py-2.5 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-7xl mx-auto flex items-center gap-1.5 text-xs theme-text-muted overflow-x-auto whitespace-nowrap scrollbar-none">
         {/* Home / Overview */}
         <button
           onClick={onNavigateHome}
-          className="flex items-center gap-1 hover:text-cyan-400 transition-colors shrink-0 text-slate-300 font-medium"
+          className="flex items-center gap-1 hover:opacity-80 transition-opacity shrink-0 theme-text-secondary font-medium"
         >
-          <Home className="w-3.5 h-3.5 text-cyan-400" />
+          <Home className="w-3.5 h-3.5 theme-text-accent" />
           <span>Overview</span>
         </button>
+
+        {/* Themes View indicator */}
+        {isThemesView && (
+          <>
+            <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
+            <span className="flex items-center gap-1.5 theme-text-accent font-semibold shrink-0">
+              <Palette className="w-3.5 h-3.5" />
+              <span>Temas Visuales</span>
+            </span>
+          </>
+        )}
+
+        {/* Settings View indicator */}
+        {isSettingsView && (
+          <>
+            <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
+            <span className="flex items-center gap-1.5 theme-text-accent font-semibold shrink-0">
+              <Settings className="w-3.5 h-3.5" />
+              <span>Configuración</span>
+            </span>
+          </>
+        )}
 
         {/* Global Area View indicator */}
         {isGlobalAreaView && currentArea && (
           <>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-            <span className="flex items-center gap-1 text-cyan-300 font-semibold shrink-0">
-              <Layers className="w-3.5 h-3.5 text-cyan-400" />
+            <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
+            <span className="flex items-center gap-1 theme-text-accent font-semibold shrink-0">
+              <Layers className="w-3.5 h-3.5" />
               <span>{currentArea.name} (Consolidado Global)</span>
             </span>
           </>
         )}
 
         {/* Site Segment */}
-        {!isGlobalAreaView && currentSite && (
+        {!isGlobalAreaView && !isThemesView && !isSettingsView && currentSite && (
           <>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+            <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
             <button
               onClick={() => onNavigateSite && onNavigateSite(currentSite.id)}
-              className={`flex items-center gap-1 hover:text-cyan-400 transition-colors shrink-0 font-medium ${
-                !currentArea && !isTopologyView && !currentDevice ? 'text-cyan-300 font-semibold' : 'text-slate-300'
+              className={`flex items-center gap-1 hover:opacity-80 transition-opacity shrink-0 font-medium ${
+                !currentArea && !isTopologyView && !currentDevice
+                  ? 'theme-text-accent font-semibold'
+                  : 'theme-text-secondary'
               }`}
             >
-              <Building2 className="w-3.5 h-3.5 text-slate-400" />
+              <Building2 className="w-3.5 h-3.5 theme-text-muted" />
               <span>{currentSite.name}</span>
             </button>
           </>
@@ -69,25 +97,27 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
         {/* Topology View indicator */}
         {isTopologyView && (
           <>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-            <span className="flex items-center gap-1 text-cyan-300 font-semibold shrink-0">
-              <Layers className="w-3.5 h-3.5 text-cyan-400" />
+            <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
+            <span className="flex items-center gap-1 theme-text-accent font-semibold shrink-0">
+              <Layers className="w-3.5 h-3.5" />
               <span>Topología de Red & Switches</span>
             </span>
           </>
         )}
 
         {/* Functional Area Segment */}
-        {!isGlobalAreaView && !isTopologyView && currentArea && (
+        {!isGlobalAreaView && !isTopologyView && !isThemesView && !isSettingsView && currentArea && (
           <>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+            <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
             <button
               onClick={() => onNavigateArea && onNavigateArea(currentArea.id)}
-              className={`flex items-center gap-1 hover:text-cyan-400 transition-colors shrink-0 ${
-                !currentCategory && !currentDevice ? 'text-cyan-300 font-semibold' : 'text-slate-300'
+              className={`flex items-center gap-1 hover:opacity-80 transition-opacity shrink-0 ${
+                !currentCategory && !currentDevice
+                  ? 'theme-text-accent font-semibold'
+                  : 'theme-text-secondary'
               }`}
             >
-              <Cpu className="w-3.5 h-3.5 text-slate-400" />
+              <Cpu className="w-3.5 h-3.5 theme-text-muted" />
               <span>{currentArea.name}</span>
             </button>
           </>
@@ -96,11 +126,11 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
         {/* Category Segment */}
         {currentCategory && (
           <>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+            <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
             <button
               onClick={() => onNavigateCategory && onNavigateCategory(currentCategory.id)}
-              className={`hover:text-cyan-400 transition-colors shrink-0 ${
-                !currentDevice ? 'text-cyan-300 font-semibold' : 'text-slate-300'
+              className={`hover:opacity-80 transition-opacity shrink-0 ${
+                !currentDevice ? 'theme-text-accent font-semibold' : 'theme-text-secondary'
               }`}
             >
               <span>{currentCategory.name}</span>
@@ -111,9 +141,9 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
         {/* Specific Device Segment */}
         {currentDevice && (
           <>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-            <span className="flex items-center gap-1 text-cyan-300 font-mono font-semibold shrink-0">
-              <Server className="w-3.5 h-3.5 text-cyan-400" />
+            <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
+            <span className="flex items-center gap-1 theme-text-accent font-mono font-semibold shrink-0">
+              <Server className="w-3.5 h-3.5" />
               <span>{currentDevice.name}</span>
             </span>
           </>

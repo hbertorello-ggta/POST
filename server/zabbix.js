@@ -4,7 +4,7 @@ import https from 'node:https';
 // Solo metodos de lectura. El navegador nunca habla con Zabbix ni elige metodos.
 const ALLOWED = new Set([
   'apiinfo.version', 'host.get', 'item.get', 'trigger.get',
-  'problem.get', 'history.get', 'hostgroup.get',
+  'problem.get', 'event.get', 'history.get', 'trend.get', 'hostgroup.get',
 ]);
 
 export class ZabbixError extends Error {
@@ -48,15 +48,22 @@ export function createZabbixClient({ url, token, validateCerts, timeoutMs }) {
   }
 
   // Cache en memoria: muchos navegadores, una sola consulta a Zabbix por intervalo.
-  async function cached(key, ttlMs, fn) {
+  async function cached(key, ttlMs, fn, { force = false } = {}) {
     const hit = cache.get(key);
-    if (hit && hit.expires > Date.now()) return hit.value;
-    if (hit?.pending) return hit.pending;
+    if (!force && hit && hit.expires > Date.now()) return hit.value;
+    if (!force && hit?.pending) return hit.pending;
     const pending = fn().then((value) => { cache.set(key, { value, expires: Date.now() + ttlMs }); return value; })
       .catch((e) => { cache.delete(key); throw e; });
     cache.set(key, { ...(hit ?? {}), pending, expires: 0 });
     return pending;
   }
 
-  return { configured, rpc, cached };
+  function clearCache(prefix = '') {
+    if (!prefix) { cache.clear(); return; }
+    for (const k of cache.keys()) {
+      if (k.startsWith(prefix)) cache.delete(k);
+    }
+  }
+
+  return { configured, rpc, cached, clearCache };
 }

@@ -1,0 +1,422 @@
+[
+  {
+    "name": "server-rack-tower",
+    "file": "server-rack-tower.webp",
+    "png": "server-rack-tower.png",
+    "width": 305,
+    "height": 212,
+    "source_bbox": [
+      72,
+      15,
+      281,
+      188
+    ],
+    "source_area": 47722
+  },
+  {
+    "name": "storage-array-1u",
+    "file": "storage-array-1u.webp",
+    "png": "storage-array-1u.png",
+    "width": 359,
+    "height": 147,
+    "source_bbox": [
+      398,
+      62,
+      335,
+      123
+    ],
+    "source_area": 30763
+  },
+  {
+    "name": "switch-24-port",
+    "file": "switch-24-port.webp",
+    "png": "switch-24-port.png",
+    "width": 389,
+    "height": 134,
+    "source_bbox": [
+      763,
+      79,
+      365,
+      110
+    ],
+    "source_area": 30398
+  },
+  {
+    "name": "switch-48-port",
+    "file": "switch-48-port.webp",
+    "png": "switch-48-port.png",
+    "width": 354,
+    "height": 131,
+    "source_bbox": [
+      1150,
+      85,
+      330,
+      107
+    ],
+    "source_area": 26926
+  },
+  {
+    "name": "firewall-appliance",
+    "file": "firewall-appliance.webp",
+    "png": "firewall-appliance.png",
+    "width": 280,
+    "height": 201,
+    "source_bbox": [
+      57,
+      246,
+      256,
+      177
+    ],
+    "source_area": 34683
+  },
+  {
+    "name": "wireless-router",
+    "file": "wireless-router.webp",
+    "png": "wireless-router.png",
+    "width": 270,
+    "height": 201,
+    "source_bbox": [
+      352,
+      248,
+      246,
+      177
+    ],
+    "source_area": 21746
+  },
+  {
+    "name": "wireless-bridge-outdoor",
+    "file": "wireless-bridge-outdoor.webp",
+    "png": "wireless-bridge-outdoor.png",
+    "width": 133,
+    "height": 241,
+    "source_bbox": [
+      1130,
+      231,
+      109,
+      217
+    ],
+    "source_area": 15103
+  },
+  {
+    "name": "access-point-directional",
+    "file": "access-point-directional.webp",
+    "png": "access-point-directional.png",
+    "width": 162,
+    "height": 217,
+    "source_bbox": [
+      1321,
+      248,
+      138,
+      193
+    ],
+    "source_area": 22786
+  },
+  {
+    "name": "access-point-ceiling",
+    "file": "access-point-ceiling.webp",
+    "png": "access-point-ceiling.png",
+    "width": 223,
+    "height": 175,
+    "source_bbox": [
+      862,
+      274,
+      199,
+      151
+    ],
+    "source_area": 23641
+  },
+  {
+    "name": "access-point-wall",
+    "file": "access-point-wall.webp",
+    "png": "access-point-wall.png",
+    "width": 185,
+    "height": 174,
+    "source_bbox": [
+      656,
+      275,
+      161,
+      150
+    ],
+    "source_area": 21593
+  },
+  {
+    "name": "desktop-pc",
+    "file": "desktop-pc.webp",
+    "png": "desktop-pc.png",
+    "width": 302,
+    "height": 207,
+    "source_bbox": [
+      31,
+      445,
+      278,
+      183
+    ],
+    "source_area": 37967
+  },
+  {
+    "name": "camera-dome",
+    "file": "camera-dome.webp",
+    "png": "camera-dome.png",
+    "width": 175,
+    "height": 155,
+    "source_bbox": [
+      937,
+      471,
+      151,
+      131
+    ],
+    "source_area": 15119
+  },
+  {
+    "name": "camera-bullet",
+    "file": "camera-bullet.webp",
+    "png": "camera-bullet.png",
+    "width": 221,
+    "height": 143,
+    "source_bbox": [
+      1111,
+      477,
+      197,
+      119
+    ],
+    "source_area": 16790
+  },
+  {
+    "name": "laptop",
+    "file": "laptop.webp",
+    "png": "laptop.png",
+    "width": 228,
+    "height": 169,
+    "source_bbox": [
+      307,
+      474,
+      204,
+      145
+    ],
+    "source_area": 18840
+  },
+  {
+    "name": "touchscreen-terminal",
+    "file": "touchscreen-terminal.webp",
+    "png": "touchscreen-terminal.png",
+    "width": 190,
+    "height": 193,
+    "source_bbox": [
+      726,
+      462,
+      166,
+      169
+    ],
+    "source_area": 19242
+  },
+  {
+    "name": "camera-ptz",
+    "file": "camera-ptz.webp",
+    "png": "camera-ptz.png",
+    "width": 184,
+    "height": 197,
+    "source_bbox": [
+      1347,
+      462,
+      160,
+      173
+    ],
+    "source_area": 17578
+  },
+  {
+    "name": "mini-pc",
+    "file": "mini-pc.webp",
+    "png": "mini-pc.png",
+    "width": 136,
+    "height": 171,
+    "source_bbox": [
+      555,
+      477,
+      112,
+      147
+    ],
+    "source_area": 14980
+  },
+  {
+    "name": "printer-receipt",
+    "file": "printer-receipt.webp",
+    "png": "printer-receipt.png",
+    "width": 202,
+    "height": 177,
+    "source_bbox": [
+      566,
+      659,
+      178,
+      153
+    ],
+    "source_area": 21878
+  },
+  {
+    "name": "printer-label",
+    "file": "printer-label.webp",
+    "png": "printer-label.png",
+    "width": 209,
+    "height": 190,
+    "source_bbox": [
+      324,
+      654,
+      185,
+      166
+    ],
+    "source_area": 26232
+  },
+  {
+    "name": "printer-multifunction",
+    "file": "printer-multifunction.webp",
+    "png": "printer-multifunction.png",
+    "width": 225,
+    "height": 208,
+    "source_bbox": [
+      41,
+      646,
+      201,
+      184
+    ],
+    "source_area": 32349
+  },
+  {
+    "name": "nas-storage",
+    "file": "nas-storage.webp",
+    "png": "nas-storage.png",
+    "width": 211,
+    "height": 177,
+    "source_bbox": [
+      791,
+      662,
+      187,
+      153
+    ],
+    "source_area": 25547
+  },
+  {
+    "name": "ups-tower",
+    "file": "ups-tower.webp",
+    "png": "ups-tower.png",
+    "width": 141,
+    "height": 183,
+    "source_bbox": [
+      1348,
+      660,
+      117,
+      159
+    ],
+    "source_area": 17257
+  },
+  {
+    "name": "disk-array-rack",
+    "file": "disk-array-rack.webp",
+    "png": "disk-array-rack.png",
+    "width": 328,
+    "height": 106,
+    "source_bbox": [
+      1004,
+      702,
+      304,
+      82
+    ],
+    "source_area": 21041
+  },
+  {
+    "name": "server-rack-slim",
+    "file": "server-rack-slim.webp",
+    "png": "server-rack-slim.png",
+    "width": 145,
+    "height": 211,
+    "source_bbox": [
+      1040,
+      810,
+      121,
+      187
+    ],
+    "source_area": 20283
+  },
+  {
+    "name": "patch-panel",
+    "file": "patch-panel.webp",
+    "png": "patch-panel.png",
+    "width": 291,
+    "height": 78,
+    "source_bbox": [
+      440,
+      886,
+      267,
+      54
+    ],
+    "source_area": 13839
+  },
+  {
+    "name": "internet-globe",
+    "file": "internet-globe.webp",
+    "png": "internet-globe.png",
+    "width": 180,
+    "height": 154,
+    "source_bbox": [
+      1186,
+      848,
+      156,
+      130
+    ],
+    "source_area": 14808
+  },
+  {
+    "name": "cloud-network",
+    "file": "cloud-network.webp",
+    "png": "cloud-network.png",
+    "width": 163,
+    "height": 124,
+    "source_bbox": [
+      1370,
+      864,
+      139,
+      100
+    ],
+    "source_area": 10428
+  },
+  {
+    "name": "power-distribution-unit",
+    "file": "power-distribution-unit.webp",
+    "png": "power-distribution-unit.png",
+    "width": 299,
+    "height": 98,
+    "source_bbox": [
+      729,
+      883,
+      275,
+      74
+    ],
+    "source_area": 12696
+  },
+  {
+    "name": "fiber-cable-yellow",
+    "file": "fiber-cable-yellow.webp",
+    "png": "fiber-cable-yellow.png",
+    "width": 197,
+    "height": 160,
+    "source_bbox": [
+      233,
+      854,
+      173,
+      136
+    ],
+    "source_area": 11903
+  },
+  {
+    "name": "ethernet-cable-blue",
+    "file": "ethernet-cable-blue.webp",
+    "png": "ethernet-cable-blue.png",
+    "width": 187,
+    "height": 159,
+    "source_bbox": [
+      25,
+      857,
+      163,
+      135
+    ],
+    "source_area": 10000
+  }
+]

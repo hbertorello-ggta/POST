@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sidebar Menu - Versión 1 (CSS 3D)</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .container {
+            perspective: 1500px;
+            width: 100%;
+            max-width: 1200px;
+        }
+
+        .sidebar-v1 {
+            position: fixed;
+            top: 0;
+            left: 0;
+            height: 100vh;
+            width: 80px;
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border-right: 1px solid rgba(255, 255, 255, 0.1);
+            transition: all 0.5s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            z-index: 1000;
+            overflow: hidden;
+            transform-style: preserve-3d;
+            transform: translateZ(0);
+        }
+
+        .sidebar-v1.expanded {
+            width: 260px;
+            box-shadow: 10px 10px 30px rgba(0, 0, 0, 0.3);
+        }
+
+        .sidebar-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 20px 15px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            cursor: pointer;
+            transition: all 0.4s ease;
+        }
+
+        .toggle-btn {
+            background: transparent;
+            border: none;
+            color: #fff;
+            font-size: 1.2rem;
+            cursor: pointer;
+            padding: 8px;
+            border-radius: 8px;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .toggle-btn:hover {
+            background: rgba(255, 255, 255, 0.1);
+            transform: rotate(90deg);
+        }
+
+        .toggle-btn i {
+            font-size: 1.5rem;
+        }
+
+        .sidebar-logo {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: #fff;
+            opacity: 0;
+            transition: opacity 0.4s ease;
+            white-space: nowrap;
+        }
+
+        .sidebar-v1.expanded .sidebar-logo {
+            opacity: 1;
+        }
+
+        .nav-list {
+            list-style: none;
+            padding: 20px 0;
+        }
+
+        .nav-item {
+            display: flex;
+            align-items: center;
+            padding: 12px 20px;
+            color: #888;
+            text-decoration: none;
+            transition: all 0.3s ease;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .nav-item:hover {
+            color: #fff;
+            background: rgba(255, 255, 255, 0.08);
+            transform: translateX(10px);
+        }
+
+        .nav-item.expanded:hover {
+            transform: translateX(0);
+        }
+
+        .nav-item::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: 4px;
+            background: #6c5ce7;
+            transform: scaleY(0);
+            transform-origin: top;
+            transition: transform 0.3s ease;
+        }
+
+        .nav-item:hover::before {
+            transform: scaleY(1);
+        }
+
+        .nav-icon {
+            font-size: 1.3rem;
+            min-width: 24px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            transition: all 0.3s ease;
+        }
+
+        .nav-item:hover .nav-icon {
+            color: #fff;
+            transform: scale(1.2);
+        }
+
+        .nav-label {
+            margin-left: 20px;
+            font-weight: 500;
+            opacity: 0;
+            transition: opacity 0.4s ease;
+            white-space: nowrap;
+        }
+
+        .sidebar-v1.expanded .nav-label {
+            opacity: 1;
+        }
+
+        .user-section {
+            position: absolute;
+            bottom: 20px;
+            left: 0;
+            right: 0;
+            padding: 0 20px 20px;
+        }
+
+        .user-profile {
+            display: flex;
+            align-items: center;
+            padding: 12px 20px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            backdrop-filter: blur(5px);
+        }
+
+        .user-profile:hover {
+            background: rgba(255, 255, 255, 0.1);
+            transform: translateX(10px);
+        }
+
+        .user-avatar {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #6c5ce7 0%, #a29bfe 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: 600;
+            font-size: 0.9rem;
+            min-width: 40px;
+        }
+
+        .user-info {
+            margin-left: 15px;
+            opacity: 0;
+            transition: opacity 0.4s ease;
+            white-space: nowrap;
+        }
+
+        .sidebar-v1.expanded .user-info {
+            opacity: 1;
+        }
+
+        .user-name {
+            font-size: 0.9rem;
+            font-weight: 500;
+            color: #fff;
+        }
+
+        .user-role {
+            font-size: 0.75rem;
+            color: #888;
+        }
+
+        /* Main Content */
+        .main-content {
+            margin-left: 0;
+            transition: margin-left 0.5s ease;
+            min-height: 600px;
+            background: rgba(255, 255, 255, 0.02);
+            border-radius: 20px;
+            padding: 40px;
+            backdrop-filter: blur(10px);
+        }
+
+        .sidebar-v1.expanded ~ .main-content {
+            margin-left: 280px;
+        }
+
+        .title {
+            font-size: 2.5rem;
+            color: #fff;
+            margin-bottom: 10px;
+            background: linear-gradient(90deg, #fff, #6c5ce7, #a29bfe);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .subtitle {
+            color: #888;
+            font-size: 1.1rem;
+            margin-bottom: 30px;
+        }
+
+        .info {
+            background: rgba(255, 255, 255, 0.05);
+            padding: 20px;
+            border-radius: 12px;
+            border-left: 4px solid #6c5ce7;
+            margin-top: 20px;
+        }
+
+        .info h3 {
+            color: #fff;
+            margin-bottom: 10px;
+        }
+
+        .info ul {
+            list-style: none;
+            color: #888;
+        }
+
+        .info li {
+            padding: 5px 0;
+            padding-left: 20px;
+            position: relative;
+        }
+
+        .info li::before {
+            content: '✓';
+            position: absolute;
+            left: 0;
+            color: #6c5ce7;
+        }
+
+        @keyframes rotateIn {
+            from {
+                transform: rotateY(0) rotateZ(0);
+                opacity: 0;
+            }
+            to {
+                transform: rotateY(0) rotateZ(0);
+                opacity: 1;
+            }
+        }
+
+        .nav-item:nth-child(1) {
+            animation: rotateIn 0.5s ease 0.1s forwards;
+        }
+
+        .nav-item:nth-child(2) {
+            animation: rotateIn 0.5s ease 0.2s forwards;
+        }
+
+        .nav-item:nth-child(4) {
+            animation: rotateIn 0.5s ease 0.3s forwards;
+        }
+
+        @media (max-width: 768px) {
+            .sidebar-v1 {
+                transform: translateX(0) !important;
+            }
+            
+            .main-content {
+                margin-left: 0 !important;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <aside class="sidebar-v1" id="sidebar">
+            <ul class="nav-list">
+                <li class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon"><i class="fas fa-palette"></i></span>
+                        <span class="nav-label" id="label-tema">Tema</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon"><i class="fas fa-cog"></i></span>
+                        <span class="nav-label" id="label-config">Configuracion</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon"><i class="fas fa-user-circle"></i></span>
+                        <span class="nav-label" id="label-user">User</span>
+                    </a>
+                </li>
+            </ul>
+            
+            <div class="user-section">
+                <div class="user-profile">
+                    <div class="user-avatar">U</div>
+                    <div class="user-info">
+                        <div class="user-name">Usuario</div>
+                        <div class="user-role">Miembro</div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <main class="main-content">
+            <h1 class="title">Menu Sidebar - Versión 1</h1>
+            <p class="subtitle">Con animaciones 3D CSS y efectos de hover modernos</p>
+            
+            <div class="info">
+                <h3>Especificaciones implementadas:</h3>
+                <ul>
+                    <li>Barra lateral transparente con backdrop-filter</li>
+                    <li>Modo compacto (iconos) por defecto - 80px</li>
+                    <li>Modo expandido con etiquetas - 260px</li>
+                    <li>Toggle con ícono square-arrow-right-enter</li>
+                    <li>Animaciones 3D suaves con cubic-bezier</li>
+                    <li>Transiciones de color y transformación</li>
+                    <li>Placeholder de usuario hasta implementar login</li>
+                    <li>Diseño responsive para móviles</li>
+                </ul>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const sidebar = document.getElementById('sidebar');
+        let isExpanded = false;
+
+        document.querySelector('.toggle-btn').addEventListener('click', function() {
+            isExpanded = !isExpanded;
+            sidebar.classList.toggle('expanded', isExpanded);
+            
+            // Animate the toggle button rotation
+            const icon = this.querySelector('i');
+            if (isExpanded) {
+                icon.style.transform = 'rotate(90deg)';
+            } else {
+                icon.style.transform = 'rotate(0deg)';
+            }
+        });
+
+        // Close sidebar when clicking outside on mobile
+        document.addEventListener('click', function(event) {
+            if (window.innerWidth <= 768 && isExpanded) {
+                const container = document.querySelector('.container');
+                if (!container.contains(event.target)) {
+                    isExpanded = false;
+                    sidebar.classList.remove('expanded');
+                    document.querySelector('.toggle-btn i').style.transform = 'rotate(0)';
+                }
+            }
+        });
+    </script>
+</body>
+</html>

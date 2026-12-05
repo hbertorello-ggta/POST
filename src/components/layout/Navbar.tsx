@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   Layers,
+  RefreshCw,
   Search,
   Volume2,
   VolumeX,
@@ -27,6 +28,13 @@ interface NavbarProps {
   onToggleGuardMode?: () => void;
   isSoundEnabled?: boolean;
   onToggleSound?: () => void;
+  zabbixLive?: {
+    isLive: boolean;
+    isRefreshing: boolean;
+    lastSyncAt: string | null;
+    error: string | null;
+    onRefresh: () => void;
+  };
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -46,45 +54,31 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleGuardMode,
   isSoundEnabled = true,
   onToggleSound,
+  zabbixLive,
 }) => {
-  const [currentDateTime, setCurrentDateTime] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
-  useEffect(() => {
-    const updateTime = () => {
-      const now = new Date();
-      const formatted = now.toLocaleDateString('es-AR', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      });
-      setCurrentDateTime(formatted);
-    };
-
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
-    return () => clearInterval(interval);
-  }, []);
-
   // Filtered search results
-  const filteredDevices = searchQuery.trim().length > 1
-    ? devices.filter((d) =>
-        d.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        d.ip.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        d.model.toLowerCase().includes(searchQuery.toLowerCase())
-      ).slice(0, 6)
-    : [];
+  const filteredDevices =
+    searchQuery.trim().length > 1
+      ? devices
+          .filter(
+            (d) =>
+              d.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+              d.ip.toLowerCase().includes(searchQuery.toLowerCase()) ||
+              d.model.toLowerCase().includes(searchQuery.toLowerCase())
+          )
+          .slice(0, 6)
+      : [];
 
-  const filteredSites = searchQuery.trim().length > 1
-    ? sites.filter((s) => s.name.toLowerCase().includes(searchQuery.toLowerCase()))
-    : [];
+  const filteredSites =
+    searchQuery.trim().length > 1
+      ? sites.filter((s) => s.name.toLowerCase().includes(searchQuery.toLowerCase()))
+      : [];
 
   return (
-    <header className="sticky top-0 z-40 w-full glass-panel border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md">
+    <header className="sticky top-0 z-40 w-full theme-topbar">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
         {/* Brand / Logo Zone */}
         <div className="flex items-center gap-4 shrink-0">
@@ -93,19 +87,25 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="flex items-center gap-3 text-left group focus:outline-none"
             title="Ir a Pantalla Principal (Overview)"
           >
-            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-cyan-500/20 to-blue-600/30 border border-cyan-500/30 flex items-center justify-center text-cyan-400 group-hover:border-cyan-400/60 transition-colors">
-              <Activity className="w-5 h-5 text-cyan-400" />
+            <div
+              className="w-9 h-9 flex items-center justify-center transition-colors theme-pill-accent"
+              style={{ boxShadow: '0 0 14px var(--accent-glow)' }}
+            >
+              <Activity className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-base font-bold tracking-wider text-slate-100 font-mono">
+                <span
+                  className="text-base font-bold tracking-wider font-mono theme-text-primary"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
                   POST
                 </span>
-                <span className="text-[10px] font-mono tracking-widest px-1.5 py-0.5 rounded bg-cyan-950/70 text-cyan-400 border border-cyan-800/40 uppercase">
+                <span className="text-[10px] font-mono tracking-widest px-1.5 py-0.5 uppercase theme-pill-accent">
                   NOC/SOC
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 tracking-tight font-medium">
+              <p className="text-[11px] theme-text-muted tracking-tight font-medium">
                 IT Operations Center
               </p>
             </div>
@@ -115,7 +115,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Search Bar / Quick Lookup */}
         <div className="relative flex-1 max-w-md hidden md:block">
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 theme-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
@@ -125,7 +125,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               }}
               onFocus={() => setIsSearchOpen(true)}
               placeholder="Buscar switch, servidor, IP (ej: 10.20.0.1, FortiGate, Pilar)..."
-              className="w-full bg-slate-900/80 border border-slate-800 rounded-lg pl-9 pr-4 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/60 transition-all font-mono"
+              className="w-full theme-input pl-9 pr-7 py-1.5 text-xs transition-all font-mono"
             />
             {searchQuery && (
               <button
@@ -133,7 +133,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   setSearchQuery('');
                   setIsSearchOpen(false);
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 text-xs"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 theme-text-muted hover:theme-text-primary text-xs"
               >
                 ✕
               </button>
@@ -142,10 +142,10 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Autocomplete Dropdown */}
           {isSearchOpen && (filteredDevices.length > 0 || filteredSites.length > 0) && (
-            <div className="absolute top-full left-0 right-0 mt-1.5 glass-panel-elevated rounded-lg border border-slate-700/70 p-2 shadow-2xl z-50 max-h-80 overflow-y-auto">
+            <div className="absolute top-full left-0 right-0 mt-1.5 theme-card-elevated p-2 z-50 max-h-80 overflow-y-auto">
               {filteredSites.length > 0 && (
                 <div className="mb-2">
-                  <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400 px-2 py-1">
+                  <div className="text-[10px] uppercase font-mono tracking-wider theme-text-muted px-2 py-1">
                     Sitios
                   </div>
                   {filteredSites.map((site) => (
@@ -156,10 +156,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                         setIsSearchOpen(false);
                         setSearchQuery('');
                       }}
-                      className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800/80 flex items-center justify-between text-xs text-slate-200"
+                      className="w-full text-left px-2 py-1.5 flex items-center justify-between text-xs theme-text-primary hover:opacity-85 transition-opacity"
+                      style={{ borderRadius: 'var(--radius-button)' }}
                     >
                       <span className="font-semibold">{site.name}</span>
-                      <span className="text-[11px] text-slate-400">{site.location}</span>
+                      <span className="text-[11px] theme-text-muted">{site.location}</span>
                     </button>
                   ))}
                 </div>
@@ -167,7 +168,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {filteredDevices.length > 0 && (
                 <div>
-                  <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400 px-2 py-1">
+                  <div className="text-[10px] uppercase font-mono tracking-wider theme-text-muted px-2 py-1">
                     Dispositivos
                   </div>
                   {filteredDevices.map((dev) => (
@@ -178,17 +179,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                         setIsSearchOpen(false);
                         setSearchQuery('');
                       }}
-                      className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800/80 flex items-center justify-between text-xs text-slate-200 group"
+                      className="w-full text-left px-2 py-1.5 flex items-center justify-between text-xs theme-text-primary hover:opacity-85 transition-opacity group"
+                      style={{ borderRadius: 'var(--radius-button)' }}
                     >
                       <div>
-                        <div className="font-mono text-cyan-400 group-hover:text-cyan-300 font-medium">
-                          {dev.name}
-                        </div>
-                        <div className="text-[11px] text-slate-400">{dev.model}</div>
+                        <div className="font-mono theme-text-accent font-medium">{dev.name}</div>
+                        <div className="text-[11px] theme-text-muted">{dev.model}</div>
                       </div>
                       <div className="text-right">
-                        <div className="font-mono text-[11px] text-slate-400">{dev.ip}</div>
-                        <div className="text-[10px] uppercase text-slate-500 font-mono">
+                        <div className="font-mono text-[11px] theme-text-secondary">{dev.ip}</div>
+                        <div className="text-[10px] uppercase theme-text-muted font-mono">
                           {dev.siteId}
                         </div>
                       </div>
@@ -202,18 +202,61 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Right Info & Actions Zone */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* ZABBIX LIVE STATUS & MANUAL REFRESH */}
+          {zabbixLive && (
+            <button
+              type="button"
+              onClick={zabbixLive.onRefresh}
+              disabled={zabbixLive.isRefreshing}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono transition-all cursor-pointer ${
+                zabbixLive.error
+                  ? 'theme-status-warning'
+                  : zabbixLive.isLive
+                  ? 'theme-status-normal'
+                  : 'theme-btn'
+              }`}
+              title={
+                zabbixLive.error
+                  ? `Error Zabbix: ${zabbixLive.error} (clic para reintentar)`
+                  : zabbixLive.lastSyncAt
+                  ? `Zabbix conectado en tiempo real · Última sincronización: ${new Date(
+                      zabbixLive.lastSyncAt
+                    ).toLocaleTimeString('es-AR')} (clic para actualizar ahora)`
+                  : 'Conectando con Zabbix...'
+              }
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  zabbixLive.error
+                    ? 'bg-amber-400'
+                    : zabbixLive.isLive
+                    ? 'bg-emerald-400 animate-pulse'
+                    : 'bg-slate-400'
+                }`}
+              />
+              <span className="hidden lg:inline font-semibold">
+                {zabbixLive.error
+                  ? 'Offline'
+                  : zabbixLive.isLive
+                  ? 'Zabbix Live'
+                  : 'Conectando'}
+              </span>
+              <RefreshCw
+                className={`w-3 h-3 opacity-80 ${zabbixLive.isRefreshing ? 'animate-spin' : ''}`}
+              />
+            </button>
+          )}
+
           {/* MODO GUARDIA / SOLO PRODUCTIVOS TOGGLE */}
           {onToggleGuardMode && (
             <button
               onClick={onToggleGuardMode}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold tracking-wide transition-all ${
-                isGuardMode
-                  ? 'bg-red-600/25 border-red-500/80 text-red-200 shadow-lg shadow-red-900/40 animate-pulse'
-                  : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:text-red-400 hover:border-red-900/50'
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold tracking-wide transition-all ${
+                isGuardMode ? 'theme-status-critical animate-pulse' : 'theme-btn'
               }`}
               title="Modo Guardia: Filtra y muestra EXCLUSIVAMENTE los fallos que afectan la producción fabril"
             >
-              <ShieldAlert className={`w-3.5 h-3.5 ${isGuardMode ? 'text-red-400' : 'text-slate-500'}`} />
+              <ShieldAlert className="w-3.5 h-3.5" />
               <span>{isGuardMode ? 'GUARDIA ACTIVA' : 'Solo Prod'}</span>
             </button>
           )}
@@ -222,51 +265,56 @@ export const Navbar: React.FC<NavbarProps> = ({
           {onToggleSound && (
             <button
               onClick={onToggleSound}
-              className={`p-1.5 rounded-lg border text-xs transition-all ${
-                isSoundEnabled
-                  ? 'bg-slate-900 border-slate-800 text-cyan-400 hover:bg-slate-800'
-                  : 'bg-slate-900 border-slate-800 text-slate-600 hover:text-slate-400'
+              className={`p-1.5 text-xs transition-all theme-btn ${
+                isSoundEnabled ? 'theme-text-accent' : 'theme-text-muted opacity-70'
               }`}
-              title={isSoundEnabled ? 'Sonido de alertas habilitado (clic para silenciar)' : 'Sonido silenciado (clic para activar)'}
+              title={
+                isSoundEnabled
+                  ? 'Sonido de alertas habilitado (clic para silenciar)'
+                  : 'Sonido silenciado (clic para activar)'
+              }
             >
               {isSoundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
             </button>
           )}
 
-          {/* Incidents / Alerts Button with Productive vs Support badges */}
+          {/* Incidents / Alerts Button */}
           <button
             onClick={onOpenIncidents}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium transition-all ${
+            className={`flex items-center gap-2 px-3 py-1.5 text-xs font-medium transition-all ${
               activeProductiveCount > 0
-                ? 'bg-red-950/50 border-red-700/80 text-red-200 hover:bg-red-900/60 shadow-md shadow-red-950'
+                ? 'theme-status-critical'
                 : activeIncidentsCount > 0
-                ? 'bg-amber-950/40 border-amber-800/60 text-amber-200 hover:bg-amber-900/50'
-                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                ? 'theme-status-warning'
+                : 'theme-btn'
             }`}
             title="Abrir panel de Incidentes Correlacionados y Diagnóstico Eléctrico"
           >
-            <AlertTriangle className={`w-3.5 h-3.5 ${activeProductiveCount > 0 ? 'text-red-400' : activeIncidentsCount > 0 ? 'text-amber-400' : 'text-slate-500'}`} />
+            <AlertTriangle className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Eventos</span>
             {activeProductiveCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-red-500/30 text-red-300 border border-red-500/60">
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold theme-status-critical">
                 {activeProductiveCount} PROD
               </span>
             )}
             {activeSupportCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold theme-status-warning">
                 {activeSupportCount}
               </span>
             )}
           </button>
 
           {/* Profile Switcher */}
-          <div className="flex items-center rounded-lg bg-slate-900/90 border border-slate-800 p-0.5">
+          <div
+            className="flex items-center p-0.5 theme-surface-subtle"
+            style={{ borderRadius: 'var(--radius-button)' }}
+          >
             <button
               onClick={() => onToggleProfile('soporte')}
-              className={`px-2 py-1 text-[11px] rounded font-medium transition-all ${
+              className={`px-2 py-1 text-[11px] font-medium transition-all ${
                 currentProfile === 'soporte'
-                  ? 'bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'theme-pill-accent'
+                  : 'theme-text-muted hover:theme-text-primary'
               }`}
               title="Perfil Soporte TI: Visualización de disponibilidad y alarmas"
             >
@@ -274,10 +322,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
             <button
               onClick={() => onToggleProfile('admin')}
-              className={`px-2 py-1 text-[11px] rounded font-medium transition-all ${
+              className={`px-2 py-1 text-[11px] font-medium transition-all ${
                 currentProfile === 'admin'
-                  ? 'bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'theme-pill-accent'
+                  : 'theme-text-muted hover:theme-text-primary'
               }`}
               title="Perfil Admin: Topología editable y diagnóstico avanzado"
             >
@@ -288,10 +336,10 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Floating Windows indicator */}
           {floatingWindowsCount > 0 && (
             <div
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-950/50 border border-blue-800/40 text-blue-300 text-xs font-mono"
+              className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono theme-pill-accent"
               title="Ventanas de métricas flotantes activas en pantalla"
             >
-              <Layers className="w-3.5 h-3.5 text-blue-400" />
+              <Layers className="w-3.5 h-3.5" />
               <span>{floatingWindowsCount}</span>
             </div>
           )}

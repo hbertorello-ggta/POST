@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { EASE_OUT } from '../../lib/motion';
 import {
@@ -8,7 +8,7 @@ import {
 } from '../../types/monitoring';
 import { DeviceIcon } from '../common/DeviceIcon';
 import { StatusBadge } from '../common/StatusBadge';
-import { generateTimeSeriesMetrics } from '../../utils/monitoringLogic';
+import { fetchHostHistory, HostHistoryResponse } from '../../lib/zabbixApi';
 import {
   X,
   Minimize2,
@@ -35,6 +35,96 @@ interface FloatingWindowManagerProps {
   onUpdatePeriod: (windowId: string, period: MetricPeriod) => void;
   onOpenDeviceDetail: (device: Device) => void;
 }
+
+const FloatingMiniChart: React.FC<{ win: FloatingWindowItem }> = ({ win }) => {
+  const [history, setHistory] = useState<HostHistoryResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!/^\d+$/.test(win.device.id)) {
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    const load = () => {
+      fetchHostHistory(win.device.id, win.period)
+        .then((res) => {
+          if (active) setHistory(res);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    };
+    setLoading(true);
+    load();
+    const timer = window.setInterval(load, 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [win.device.id, win.period]);
+
+  const points = history?.points ?? [];
+  if (loading && points.length === 0) {
+    return (
+      <div className="w-full h-28 flex items-center justify-center text-[10px] font-mono text-slate-400">
+        Cargando Zabbix...
+      </div>
+    );
+  }
+  if (points.length === 0) {
+    return (
+      <div className="w-full h-28 flex items-center justify-center text-[10px] font-mono text-slate-500">
+        Sin datos numéricos para {win.period}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-1">
+      <div className="text-[10px] font-mono text-slate-400 truncate">
+        {history?.primaryLabel} {history?.primaryUnit ? `(${history.primaryUnit})` : ''}
+      </div>
+      <div className="w-full h-28 pt-1">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={points} margin={{ top: 2, right: 2, left: -20, bottom: 0 }}>
+            <defs>
+              <linearGradient id={`grad-${win.id}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#06B6D4" stopOpacity={0.4} />
+                <stop offset="95%" stopColor="#06B6D4" stopOpacity={0.0} />
+              </linearGradient>
+            </defs>
+            <XAxis dataKey="time" hide />
+            <YAxis
+              stroke="#475569"
+              fontSize={9}
+              tickLine={false}
+              domain={history?.primaryUnit === '%' ? [0, 100] : ['auto', 'auto']}
+            />
+            <Tooltip
+              contentStyle={{
+                backgroundColor: '#0F172A',
+                borderColor: '#334155',
+                borderRadius: '6px',
+                fontSize: '10px',
+                fontFamily: 'monospace',
+              }}
+            />
+            <Area
+              type="monotone"
+              dataKey="value"
+              name={history?.primaryLabel ?? 'Valor'}
+              stroke="#06B6D4"
+              strokeWidth={1.5}
+              fill={`url(#grad-${win.id})`}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+};
 
 export const FloatingWindowManager: React.FC<FloatingWindowManagerProps> = ({
   windows,
@@ -77,16 +167,6 @@ export const FloatingWindowManager: React.FC<FloatingWindowManagerProps> = ({
       <AnimatePresence>
       {windows.map((win) => {
         const { device, period, x, y, minimized } = win;
-
-        const baseVal =
-          device.type === 'server' || device.type === 'esxi'
-            ? device.telemetry.cpuUsagePercent || 30
-            : device.type === 'ups'
-            ? device.telemetry.loadPercent || 40
-            : device.telemetry.pingLatencyMs || 5;
-
-        const chartData = generateTimeSeriesMetrics(device.type, period, baseVal);
-
         const periods: MetricPeriod[] = ['1h', '6h', '24h', '7d'];
 
         return (
@@ -96,22 +176,26 @@ export const FloatingWindowManager: React.FC<FloatingWindowManagerProps> = ({
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.92 }}
             transition={{ duration: 0.2, ease: EASE_OUT }}
-            className="absolute pointer-events-auto w-80 glass-panel-elevated rounded-xl border border-slate-700/90 shadow-2xl overflow-hidden bg-slate-950/95 transition-shadow"
-            style={{ left: `${x}px`, top: `${y}px` }}
+            className="absolute pointer-events-auto w-80 theme-card-elevated overflow-hidden transition-shadow"
+            style={{ left: `${x}px`, top: `${y}px`, backgroundColor: 'var(--bg-surface)' }}
           >
             {/* Draggable Window Header */}
             <div
               onMouseDown={(e) => handleMouseDownHeader(e, win)}
-              className="px-3 py-2 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between cursor-move select-none"
+              className="px-3 py-2 theme-divider-b flex items-center justify-between cursor-move select-none"
+              style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
             >
               <div className="flex items-center gap-2 truncate">
-                <div className="w-5 h-5 rounded bg-slate-800 flex items-center justify-center text-cyan-400 shrink-0">
+                <div
+                  className="w-5 h-5 theme-pill-accent flex items-center justify-center shrink-0"
+                  style={{ borderRadius: 'var(--radius-button)' }}
+                >
                   <DeviceIcon type={device.type} className="w-3.5 h-3.5" />
                 </div>
-                <span className="text-xs font-bold font-mono text-slate-100 truncate">
+                <span className="text-xs font-bold font-mono theme-text-primary truncate">
                   {device.name}
                 </span>
-                <span className="text-[10px] uppercase font-mono text-slate-500">
+                <span className="text-[10px] uppercase font-mono theme-text-muted">
                   {device.siteId}
                 </span>
               </div>
@@ -160,37 +244,8 @@ export const FloatingWindowManager: React.FC<FloatingWindowManagerProps> = ({
                   ))}
                 </div>
 
-                {/* Compact Mini Chart */}
-                <div className="w-full h-28 pt-1">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={chartData} margin={{ top: 2, right: 2, left: -25, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id={`grad-${win.id}`} x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#06B6D4" stopOpacity={0.4} />
-                          <stop offset="95%" stopColor="#06B6D4" stopOpacity={0.0} />
-                        </linearGradient>
-                      </defs>
-                      <XAxis dataKey="time" hide />
-                      <YAxis stroke="#475569" fontSize={9} tickLine={false} domain={[0, 100]} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#0F172A',
-                          borderColor: '#334155',
-                          borderRadius: '6px',
-                          fontSize: '10px',
-                          fontFamily: 'monospace',
-                        }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="value"
-                        stroke="#06B6D4"
-                        strokeWidth={1.5}
-                        fill={`url(#grad-${win.id})`}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
+                {/* Compact Mini Chart (Live Zabbix) */}
+                <FloatingMiniChart win={win} />
 
                 {/* Open full modal link */}
                 <button

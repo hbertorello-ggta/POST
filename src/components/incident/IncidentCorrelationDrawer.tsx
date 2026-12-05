@@ -54,6 +54,7 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
 
   // All active device events for the all_events tab
   const allEvents = devices
+    .filter((d) => selectedSiteFilter === 'all' || d.siteId === selectedSiteFilter)
     .flatMap((d) =>
       d.events.map((ev) => ({
         ...ev,
@@ -73,18 +74,29 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
     >
       <motion.div
         variants={drawerVariants}
-        className="relative w-full max-w-2xl h-full glass-panel-elevated bg-slate-950/95 border-l border-slate-700/80 shadow-2xl flex flex-col overflow-hidden">
+        className="relative w-full max-w-2xl h-full theme-card-elevated shadow-2xl flex flex-col overflow-hidden"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderRadius: 0,
+          borderTop: 'none',
+          borderRight: 'none',
+          borderBottom: 'none',
+        }}
+      >
         {/* Drawer Header */}
-        <div className="px-6 py-4 border-b border-slate-800/80 flex items-center justify-between gap-4">
+        <div className="px-6 py-4 theme-divider-b flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-rose-950/80 border border-rose-800/60 flex items-center justify-center text-rose-400">
+            <div
+              className="w-8 h-8 theme-status-critical flex items-center justify-center"
+              style={{ borderRadius: 'var(--radius-button)' }}
+            >
               <AlertTriangle className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-100 font-mono">
+              <h2 className="text-base font-bold theme-heading font-mono">
                 Gestión de Eventos & Diagnóstico Correlacionado
               </h2>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] theme-text-muted">
                 Análisis de causa raíz e investigación cruzada eléctrica/conectividad
               </p>
             </div>
@@ -92,7 +104,7 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/80 transition-colors"
+            className="p-1.5 theme-btn"
           >
             <X className="w-5 h-5" />
           </button>
@@ -252,9 +264,6 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
                                 </button>
                               );
                             })}
-                            <span className="text-[10px] font-mono px-2 py-1 text-slate-500">
-                              + 9 dispositivos secundarios
-                            </span>
                           </div>
                         </div>
                       </div>
@@ -266,8 +275,14 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
                             <Zap className="w-4 h-4 text-amber-400" />
                             <span>Diagnóstico Eléctrico Cruzado (APC UPS)</span>
                           </div>
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-400 border border-emerald-800/40">
-                            Suministro OK
+                          <span
+                            className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                              inc.powerCorrelation.isElectricalIssue
+                                ? 'bg-rose-950/70 text-rose-300 border-rose-800/40'
+                                : 'bg-emerald-950/70 text-emerald-400 border-emerald-800/40'
+                            }`}
+                          >
+                            {inc.powerCorrelation.isElectricalIssue ? 'Anomalía Eléctrica' : 'Suministro OK'}
                           </span>
                         </div>
 
@@ -278,7 +293,13 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
                         <div className="pt-2 border-t border-blue-900/40 grid grid-cols-3 gap-2 text-center text-[10px] font-mono">
                           <div className="p-1.5 rounded bg-slate-950/60">
                             <span className="text-slate-400">Estado UPS</span>
-                            <div className="text-emerald-400 font-bold">Online en Red</div>
+                            <div
+                              className={`font-bold ${
+                                inc.powerCorrelation.isElectricalIssue ? 'text-rose-400' : 'text-emerald-400'
+                              }`}
+                            >
+                              {inc.powerCorrelation.upsStatus}
+                            </div>
                           </div>
                           <div className="p-1.5 rounded bg-slate-950/60">
                             <span className="text-slate-400">Nivel Batería</span>

@@ -31,27 +31,27 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
     case 'normal':
       return (
         <span
-          className={`inline-flex items-center font-medium rounded-md bg-emerald-950/60 text-emerald-400 border border-emerald-800/40 ${sizeClasses[size]} ${className}`}
+          className={`inline-flex items-center font-medium font-mono theme-status-normal ${sizeClasses[size]} ${className}`}
         >
-          <CheckCircle2 className={`${iconSizes[size]} text-emerald-400 shrink-0`} />
+          <CheckCircle2 className={`${iconSizes[size]} shrink-0`} />
           {showLabel && <span>Normal</span>}
         </span>
       );
     case 'warning':
       return (
         <span
-          className={`inline-flex items-center font-medium rounded-md bg-amber-950/60 text-amber-300 border border-amber-800/40 ${sizeClasses[size]} ${className}`}
+          className={`inline-flex items-center font-medium font-mono theme-status-warning ${sizeClasses[size]} ${className}`}
         >
-          <AlertTriangle className={`${iconSizes[size]} text-amber-400 shrink-0`} />
+          <AlertTriangle className={`${iconSizes[size]} shrink-0`} />
           {showLabel && <span>Advertencia</span>}
         </span>
       );
     case 'critical':
       return (
         <span
-          className={`inline-flex items-center font-medium rounded-md bg-rose-950/70 text-rose-300 border border-rose-800/50 ${sizeClasses[size]} ${className}`}
+          className={`inline-flex items-center font-medium font-mono theme-status-critical ${sizeClasses[size]} ${className}`}
         >
-          <AlertOctagon className={`${iconSizes[size]} text-rose-400 shrink-0 animate-pulse`} />
+          <AlertOctagon className={`${iconSizes[size]} shrink-0 animate-pulse`} />
           {showLabel && <span>Crítico</span>}
         </span>
       );
@@ -59,9 +59,9 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
     default:
       return (
         <span
-          className={`inline-flex items-center font-medium rounded-md bg-slate-900/60 text-slate-400 border border-slate-800 ${sizeClasses[size]} ${className}`}
+          className={`inline-flex items-center font-medium font-mono theme-status-unknown ${sizeClasses[size]} ${className}`}
         >
-          <HelpCircle className={`${iconSizes[size]} text-slate-500 shrink-0`} />
+          <HelpCircle className={`${iconSizes[size]} shrink-0`} />
           {showLabel && <span>Sin Información</span>}
         </span>
       );

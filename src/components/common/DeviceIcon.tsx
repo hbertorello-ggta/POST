@@ -17,6 +17,7 @@ import {
   Layers,
   Radio,
   Share2,
+  Printer,
 } from 'lucide-react';
 import { DeviceType } from '../../types/monitoring';
 
@@ -40,7 +41,10 @@ export const DeviceIcon: React.FC<DeviceIconProps> = ({ type, className = 'w-4 h
     case 'link':
       return <Radio className={className} />;
     case 'ap':
+    case 'access_point':
       return <Wifi className={className} />;
+    case 'printer':
+      return <Printer className={className} />;
     case 'storage':
       return <HardDrive className={className} />;
     case 'scale':

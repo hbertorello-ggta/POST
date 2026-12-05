@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test Sidebar - Verificar Expand/Collapse</title>
+    <style>
+        body {
+            margin: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            display: flex;
+            gap: 20px;
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        .sidebar-v1, .sidebar-v2 {
+            position: fixed;
+            top: 0;
+            left: 0;
+            height: 100vh;
+            width: 80px;
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(15px);
+            -webkit-backdrop-filter: blur(15px);
+            border-right: 1px solid rgba(255, 255, 255, 0.2);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding-top: 20px;
+            transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            z-index: 1000;
+        }
+        .sidebar-v1.expanded, .sidebar-v2.expanded {
+            width: 280px;
+        }
+        .main-content {
+            flex: 1;
+            background: white;
+            border-radius: 12px;
+            padding: 30px;
+            margin-left: 80px;
+            transition: margin-left 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        }
+        .expanded .main-content {
+            margin-left: 280px;
+        }
+        .nav-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            align-items: center;
+            width: 100%;
+        }
+        .nav-item {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            padding: 12px 0;
+        }
+        .nav-link {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            width: 100%;
+            padding: 0 20px;
+            text-decoration: none;
+            color: white;
+            transition: all 0.3s ease;
+        }
+        .nav-icon {
+            font-size: 22px;
+            width: 40px;
+            text-align: center;
+        }
+        .nav-label {
+            opacity: 0;
+            transform: translateX(10px);
+            font-weight: 500;
+            transition: all 0.3s ease;
+        }
+        .expanded .nav-label {
+            opacity: 1;
+            transform: translateX(0);
+        }
+        .toggle-btn {
+            background: none;
+            border: none;
+            cursor: pointer;
+            padding: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: auto;
+            transition: all 0.3s ease;
+        }
+        .toggle-btn i {
+            font-size: 20px;
+            color: white;
+            transition: transform 0.3s ease;
+        }
+        .expanded .toggle-btn i {
+            transform: rotate(90deg);
+        }
+        .user-profile {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-top: auto;
+            padding: 20px;
+        }
+        .user-avatar {
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.2);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 16px;
+        }
+        .user-info {
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+        .expanded .user-info {
+            opacity: 1;
+        }
+        .user-name, .user-role {
+            font-size: 13px;
+            margin: 0;
+        }
+        .user-role {
+            opacity: 0.7;
+        }
+        h1 { color: #333; margin: 0 0 20px 0; }
+        .status { padding: 15px; margin: 20px 0; border-radius: 8px; }
+        .success { background: #d4edda; color: #155724; }
+        .testing { background: #fff3cd; color: #856404; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></script>
+</head>
+<body>
+    <div class="container">
+        <!-- VERSIÓN 1 -->
+        <aside class="sidebar-v1" id="sidebar-v1">
+            <button class="toggle-btn" id="toggle-v1">
+                <i class="fas fa-square-arrow-right-enter"></i>
+            </button>
+            <ul class="nav-list">
+                <li class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon"><i class="fas fa-palette"></i></span>
+                        <span class="nav-label" id="label-tema">Tema</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon"><i class="fas fa-cog"></i></span>
+                        <span class="nav-label" id="label-config">Configuracion</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon"><i class="fas fa-user-circle"></i></span>
+                        <span class="nav-label" id="label-user">User</span>
+                    </a>
+                </li>
+            </ul>
+            <div class="user-profile">
+                <div class="user-avatar">U</div>
+                <div class="user-info">
+                    <p class="user-name">Usuario</p>
+                    <p class="user-role">Miembro</p>
+                </div>
+            </div>
+        </aside>
+
+        <main class="main-content">
+            <h1>🧪 Test de Sidebar - Expand/Collapse</h1>
+            <div class="status testing">
+                <strong>✅ CORRECCIÓN APLICADA:</strong> Se removieron las clases <code>expanded</code> inline de los items de navegación.
+            </div>
+            
+            <h2>Instrucciones de Prueba</h2>
+            <ol>
+                <li>Haz click en el botón de flecha (↗) en la esquina superior</li>
+                <li>Verifica que la sidebar se expanda a 280px</li>
+                <li>Los labels "Tema", "Configuracion", "User" deben aparecer</li>
+                <li>Haz click nuevamente para contraer</li>
+                <li>Verifica que vuelva a 80px con solo iconos</li>
+            </ol>
+            
+            <h2>Resultado esperado</h2>
+            <ul>
+                <li>✅ V1 (CSS): Debe expandirse y contraerse smooth con cubic-bezier</li>
+                <li>✅ V2 (GSAP): Debe expandirse con animación GSAP power4.inOut</li>
+            </ul>
+        </main>
+    </div>
+
+    <script>
+        // Test V1 - CSS
+        const sidebarV1 = document.getElementById('sidebar-v1');
+        const toggleV1 = document.getElementById('toggle-v1');
+        let isExpandedV1 = false;
+
+        toggleV1.addEventListener('click', function(e) {
+            e.stopPropagation();
+            isExpandedV1 = !isExpandedV1;
+            sidebarV1.classList.toggle('expanded', isExpandedV1);
+            
+            const icon = this.querySelector('i');
+            icon.style.transform = isExpandedV1 ? 'rotate(90deg)' : 'rotate(0deg)';
+            
+            console.log('V1 - Estado:', isExpandedV1 ? 'EXPANDIDO' : 'CONTRAÍDO');
+        });
+
+        // Check current state
+        console.log('✅ Sidebar test cargado correctamente');
+        console.log('✅ Bug corregido: sin clases "expanded" inline en nav-items');
+    </script>
+</body>
+</html>

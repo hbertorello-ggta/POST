@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { viewVariants } from './lib/motion';
 import {
@@ -7,35 +7,172 @@ import {
   Device,
   FloatingWindowItem,
   MetricPeriod,
+  MonitoringConfig,
 } from './types/monitoring';
 import {
   SITES,
   FUNCTIONAL_AREAS,
   CATEGORIES,
   DEVICES,
-  PILAR_TOPOLOGY_NODES,
-  PILAR_TOPOLOGY_LINKS,
   ACTIVE_INCIDENTS,
 } from './data/mockData';
 import { Navbar } from './components/layout/Navbar';
 import { Breadcrumbs } from './components/layout/Breadcrumbs';
+import { GlassSidebar, SidebarSectionId } from './components/layout/GlassSidebar';
 import { OverviewView } from './components/overview/OverviewView';
 import { SiteDetailView } from './components/site/SiteDetailView';
 import { GlobalAreaView } from './components/global/GlobalAreaView';
 import { NetworkTopologyView } from './components/topology/NetworkTopologyView';
+import { ThemesView } from './components/themes/ThemesView';
+import { SettingsView } from './components/settings/SettingsView';
 import { DeviceDetailModal } from './components/device/DeviceDetailModal';
 import { IncidentCorrelationDrawer } from './components/incident/IncidentCorrelationDrawer';
 import { FloatingWindowManager } from './components/floating/FloatingWindowManager';
 import { sound } from './lib/audio';
+import {
+  buildConfiguredSitesList,
+  buildSiteCatalog,
+  getEnabledDevices,
+  hasStoredMonitoringConfig,
+  loadMonitoringConfig,
+  saveMonitoringConfig,
+} from './lib/monitoringConfig';
+import {
+  fetchRemoteMonitoringConfig,
+  saveRemoteMonitoringConfig,
+  useZabbixLive,
+} from './lib/zabbixApi';
+import { normalizeSiteCode } from './constants/sitesDictionary';
+import {
+  ThemeId,
+  FontOverrideId,
+  readInitialTheme,
+  readInitialFontOverride,
+  applyThemeToDocument,
+} from './lib/themes';
 
-type ViewMode = 'overview' | 'site_detail' | 'global_area' | 'topology';
+type ViewMode = 'overview' | 'site_detail' | 'global_area' | 'topology' | 'themes' | 'settings';
 
 export default function App() {
   // Navigation & View state
   const [viewMode, setViewMode] = useState<ViewMode>('overview');
-  const [selectedSiteId, setSelectedSiteId] = useState<SiteId>('pilar');
+  const [selectedSiteId, setSelectedSiteId] = useState<SiteId>('PLR');
   const [selectedAreaId, setSelectedAreaId] = useState<FunctionalAreaId>('infraestructura');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | undefined>(undefined);
+
+  // Real-time Zabbix polling (every 15s)
+  const zabbix = useZabbixLive(15_000);
+
+  // Monitoring Scope Configuration (Stage 1: Sites, Stage 2: Hosts, persisted in localStorage + PostgreSQL)
+  const [monitoringConfig, setMonitoringConfig] = useState<MonitoringConfig>(() =>
+    loadMonitoringConfig()
+  );
+  const hydratedRemoteConfigRef = useRef(false);
+
+  // Hidrata la configuracion guardada desde PostgreSQL si existe, o usa user_sites de DB si no hay localStorage.
+  useEffect(() => {
+    let active = true;
+    fetchRemoteMonitoringConfig().then((remote) => {
+      if (!active) return;
+      if (remote && Array.isArray(remote.enabledSites)) {
+        hydratedRemoteConfigRef.current = true;
+        const synced = saveMonitoringConfig(remote);
+        setMonitoringConfig(synced);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (hydratedRemoteConfigRef.current) return;
+    const userSites = zabbix.data?.userSites;
+    if (!hasStoredMonitoringConfig() && userSites && userSites.length > 0) {
+      hydratedRemoteConfigRef.current = true;
+      setMonitoringConfig((prev) => saveMonitoringConfig({ ...prev, enabledSites: userSites }));
+    }
+  }, [zabbix.data?.userSites]);
+
+  const sourceSites = useMemo(
+    () => (zabbix.data ? zabbix.data.sites : zabbix.error ? SITES : []),
+    [zabbix.data, zabbix.error]
+  );
+
+  const sourceDevices = useMemo(
+    () => (zabbix.data ? zabbix.data.devices : zabbix.error ? DEVICES : []),
+    [zabbix.data, zabbix.error]
+  );
+
+  const sourceIncidents = useMemo(
+    () => (zabbix.data ? zabbix.data.incidents : zabbix.error ? ACTIVE_INCIDENTS : []),
+    [zabbix.data, zabbix.error]
+  );
+
+  const extraApiSiteCodes = useMemo(
+    () => sourceSites.map((s) => s.id),
+    [sourceSites]
+  );
+
+  const availableSiteCatalog = useMemo(
+    () => buildSiteCatalog(sourceSites, extraApiSiteCodes),
+    [sourceSites, extraApiSiteCodes]
+  );
+
+  const enabledDevices = useMemo(
+    () => getEnabledDevices(monitoringConfig, sourceDevices),
+    [monitoringConfig, sourceDevices]
+  );
+
+  const deviceCountsBySite = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const dev of enabledDevices) {
+      const code = normalizeSiteCode(dev.siteId);
+      counts[code] = (counts[code] ?? 0) + 1;
+    }
+    return counts;
+  }, [enabledDevices]);
+
+  const enabledIncidents = useMemo(() => {
+    const enabledSiteSet = new Set(monitoringConfig.enabledSites.map(normalizeSiteCode));
+    const enabledHostIdSet = new Set(enabledDevices.map((d) => d.id));
+    return sourceIncidents.filter((inc) => {
+      if (!enabledSiteSet.has(normalizeSiteCode(inc.siteId))) return false;
+      return (
+        enabledHostIdSet.has(inc.rootCauseDeviceId) ||
+        inc.affectedDeviceIds.some((id) => enabledHostIdSet.has(id))
+      );
+    });
+  }, [monitoringConfig.enabledSites, enabledDevices, sourceIncidents]);
+
+  const configuredSites = useMemo(
+    () =>
+      buildConfiguredSitesList(
+        monitoringConfig.enabledSites,
+        sourceSites,
+        enabledDevices,
+        sourceDevices,
+        sourceIncidents
+      ),
+    [monitoringConfig.enabledSites, sourceSites, enabledDevices, sourceDevices, sourceIncidents]
+  );
+
+  const allResolvableSites = useMemo(() => {
+    const mergedCodes = Array.from(
+      new Set([...sourceSites.map((s) => s.id), ...monitoringConfig.enabledSites])
+    );
+    return buildConfiguredSitesList(
+      mergedCodes,
+      sourceSites,
+      enabledDevices,
+      sourceDevices,
+      sourceIncidents
+    );
+  }, [monitoringConfig.enabledSites, sourceSites, enabledDevices, sourceDevices, sourceIncidents]);
+
+  // Visual Theme & Typography state
+  const [activeThemeId, setActiveThemeId] = useState<ThemeId>(() => readInitialTheme());
+  const [fontOverride, setFontOverride] = useState<FontOverrideId>(() => readInitialFontOverride());
 
   // Active user profile ('soporte' | 'admin')
   const [currentProfile, setCurrentProfile] = useState<'soporte' | 'admin'>('soporte');
@@ -51,9 +188,14 @@ export default function App() {
   // Floating Windows state
   const [floatingWindows, setFloatingWindows] = useState<FloatingWindowItem[]>([]);
 
+  // Apply active theme & font override to <html> and persist in localStorage
+  useEffect(() => {
+    applyThemeToDocument(activeThemeId, fontOverride);
+  }, [activeThemeId, fontOverride]);
+
   // Count active productive incidents vs support alerts
-  const productiveCount = ACTIVE_INCIDENTS.filter((i) => i.severity === 'critical').length;
-  const supportAlertsCount = ACTIVE_INCIDENTS.filter((i) => i.severity === 'warning').length;
+  const productiveCount = enabledIncidents.filter((i) => i.severity === 'critical').length;
+  const supportAlertsCount = enabledIncidents.filter((i) => i.severity === 'warning').length;
 
   // Sound alert on initial mount if there are active productive incidents
   useEffect(() => {
@@ -66,7 +208,7 @@ export default function App() {
   }, [productiveCount, isSoundEnabled]);
 
   // Find current active objects
-  const currentSite = SITES.find((s) => s.id === selectedSiteId);
+  const currentSite = allResolvableSites.find((s) => s.id === selectedSiteId);
   const currentArea = FUNCTIONAL_AREAS.find((a) => a.id === selectedAreaId);
   const currentCategory = CATEGORIES.find((c) => c.id === selectedCategoryId);
 
@@ -81,7 +223,7 @@ export default function App() {
     sound.playClick();
     const validSiteId = siteId as SiteId;
     setSelectedSiteId(validSiteId);
-    const siteObj = SITES.find((s) => s.id === validSiteId);
+    const siteObj = allResolvableSites.find((s) => s.id === validSiteId);
     if (siteObj && !siteObj.implementedAreas.includes(selectedAreaId)) {
       setSelectedAreaId(siteObj.implementedAreas[0] || 'infraestructura');
     }
@@ -108,6 +250,36 @@ export default function App() {
     sound.playClick();
     setViewMode('topology');
   };
+
+  const handleSidebarSelect = (section: SidebarSectionId) => {
+    sound.playClick();
+    if (section === 'tema') {
+      setViewMode('themes');
+    } else if (section === 'configuracion') {
+      setViewMode('settings');
+    }
+  };
+
+  const handleSaveMonitoringConfig = (nextConfig: MonitoringConfig) => {
+    const persisted = saveMonitoringConfig(nextConfig);
+    setMonitoringConfig(persisted);
+    void saveRemoteMonitoringConfig(persisted);
+  };
+
+  // Mantiene el modal y ventanas flotantes sincronizados con el último sondeo de Zabbix
+  const activeModalDevice = useMemo(() => {
+    if (!selectedDeviceForModal) return null;
+    return enabledDevices.find((d) => d.id === selectedDeviceForModal.id) ?? selectedDeviceForModal;
+  }, [selectedDeviceForModal, enabledDevices]);
+
+  const syncedFloatingWindows = useMemo(
+    () =>
+      floatingWindows.map((w) => {
+        const latest = enabledDevices.find((d) => d.id === w.device.id);
+        return latest ? { ...w, device: latest } : w;
+      }),
+    [floatingWindows, enabledDevices]
+  );
 
   // Device Detail Handlers
   const handleOpenDeviceDetail = (device: Device) => {
@@ -162,18 +334,37 @@ export default function App() {
     if (next) {
       sound.playWarningBeep();
       document.documentElement.setAttribute('data-mode', 'guard');
+      try {
+        localStorage.setItem('post-mode', 'guard');
+      } catch {
+        // ignore
+      }
     } else {
       sound.playClick();
       document.documentElement.removeAttribute('data-mode');
+      try {
+        localStorage.setItem('post-mode', 'full');
+      } catch {
+        // ignore
+      }
     }
   };
 
   // Direccion de la transicion: entrar a un nivel mas profundo = zoom in, volver = zoom out.
-  const VIEW_DEPTH: Record<string, number> = { overview: 0, global_area: 1, site_detail: 1, topology: 2 };
+  const VIEW_DEPTH: Record<string, number> = {
+    overview: 0,
+    themes: 1,
+    settings: 1,
+    global_area: 1,
+    site_detail: 1,
+    topology: 2,
+  };
   const depth = VIEW_DEPTH[viewMode] ?? 0;
   const prevDepth = useRef(depth);
   const direction = depth >= prevDepth.current ? 1 : -1;
-  useEffect(() => { prevDepth.current = depth; }, [depth]);
+  useEffect(() => {
+    prevDepth.current = depth;
+  }, [depth]);
   const viewKey =
     viewMode === 'site_detail' || viewMode === 'topology'
       ? `${viewMode}-${selectedSiteId}`
@@ -181,18 +372,18 @@ export default function App() {
       ? `global_area-${selectedAreaId}`
       : viewMode;
 
-  // Filter sites if Guard Mode is active
+  // Filter configured sites if Guard Mode is active
   const displayedSites = isGuardMode
-    ? SITES.filter((s) => s.status === 'critical' || s.status === 'warning')
-    : SITES;
+    ? configuredSites.filter((s) => s.status === 'critical' || s.status === 'warning')
+    : configuredSites;
 
   return (
-    <div className={`min-h-screen flex flex-col font-sans text-slate-100 ${isGuardMode ? 'bg-[#06080d]' : 'bg-[#080c14]'}`}>
+    <div className="min-h-screen flex flex-col theme-app-shell">
       {/* Primary Top Header Navigation */}
       <Navbar
         currentProfile={currentProfile}
         onToggleProfile={setCurrentProfile}
-        activeIncidentsCount={ACTIVE_INCIDENTS.length}
+        activeIncidentsCount={enabledIncidents.length}
         activeProductiveCount={productiveCount}
         activeSupportCount={supportAlertsCount}
         onOpenIncidents={() => {
@@ -201,23 +392,32 @@ export default function App() {
         }}
         floatingWindowsCount={floatingWindows.length}
         onNavigateHome={handleNavigateHome}
-        devices={DEVICES}
-        sites={SITES}
+        devices={enabledDevices}
+        sites={configuredSites}
         onSelectDevice={handleOpenDeviceDetail}
         onSelectSite={handleSelectSite}
         isGuardMode={isGuardMode}
         onToggleGuardMode={handleToggleGuardMode}
         isSoundEnabled={isSoundEnabled}
         onToggleSound={handleToggleSound}
+        zabbixLive={{
+          isLive: zabbix.isLive,
+          isRefreshing: zabbix.isRefreshing,
+          lastSyncAt: zabbix.lastSyncAt,
+          error: zabbix.error,
+          onRefresh: () => void zabbix.refresh(true),
+        }}
       />
 
       {/* Breadcrumb Navigation Trail */}
       <Breadcrumbs
-        currentSite={currentSite}
-        currentArea={currentArea}
+        currentSite={viewMode === 'site_detail' || viewMode === 'topology' ? currentSite : undefined}
+        currentArea={viewMode === 'global_area' ? currentArea : undefined}
         currentCategory={currentCategory}
         isGlobalAreaView={viewMode === 'global_area'}
         isTopologyView={viewMode === 'topology'}
+        isThemesView={viewMode === 'themes'}
+        isSettingsView={viewMode === 'settings'}
         onNavigateHome={handleNavigateHome}
         onNavigateSite={handleSelectSite}
         onNavigateArea={(areaId: string) => {
@@ -228,22 +428,68 @@ export default function App() {
 
       {/* Guard Mode Alert Banner */}
       {isGuardMode && (
-        <div className="bg-red-950/70 border-b border-red-700/60 px-4 py-2.5 text-center text-xs font-mono text-red-200 flex items-center justify-center gap-3">
+        <div
+          className="px-4 py-2.5 text-center text-xs font-mono flex items-center justify-center gap-3 theme-status-critical"
+          style={{ borderRadius: 0, borderLeft: 'none', borderRight: 'none', borderTop: 'none' }}
+        >
           <span className="w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
           <span>
             <strong>MODO GUARDIA ACTIVO:</strong> Filtrando únicamente equipos e incidentes que detienen la producción fabril.
           </span>
           <button
             onClick={handleToggleGuardMode}
-            className="underline text-red-300 hover:text-white font-semibold ml-2"
+            className="underline font-semibold ml-2 hover:opacity-80"
           >
             Desactivar modo guardia
           </button>
         </div>
       )}
 
+      {/* Zabbix Offline / Error Banner */}
+      {zabbix.error && (
+        <div
+          className="px-4 py-2 text-center text-xs font-mono flex items-center justify-center gap-3 theme-status-warning"
+          style={{ borderRadius: 0, borderLeft: 'none', borderRight: 'none', borderTop: 'none' }}
+        >
+          <span>
+            <strong>Conexión Zabbix interrumpida:</strong> {zabbix.error}.{' '}
+            {zabbix.data ? 'Mostrando última lectura en caché.' : 'Mostrando datos locales de respaldo.'}
+          </span>
+          <button
+            type="button"
+            onClick={() => void zabbix.refresh(true)}
+            className="underline font-semibold hover:opacity-80 cursor-pointer"
+          >
+            Reintentar ahora
+          </button>
+        </div>
+      )}
+
+      {/* Compact Left Sidebar */}
+      <GlassSidebar
+        activeSection={
+          viewMode === 'themes'
+            ? 'tema'
+            : viewMode === 'settings'
+            ? 'configuracion'
+            : null
+        }
+        onSelectSection={handleSidebarSelect}
+      />
+
       {/* Main Dynamic Viewport */}
-      <main className="flex-1 pb-16">
+      <main className="flex-1 pb-16 pl-[96px] lg:pl-[96px]">
+        {zabbix.isLoading && !zabbix.data ? (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+            <div className="theme-card p-8 flex flex-col items-center justify-center text-center space-y-3">
+              <div className="w-8 h-8 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
+              <div className="text-sm font-bold theme-heading">Conectando con Zabbix en tiempo real...</div>
+              <div className="text-xs theme-text-muted font-mono">
+                Sincronizando hosts, problemas activos y telemetría desde la API de Zabbix
+              </div>
+            </div>
+          </div>
+        ) : (
         <AnimatePresence mode="wait" custom={direction}>
           <motion.div
             key={viewKey}
@@ -253,83 +499,116 @@ export default function App() {
             animate="animate"
             exit="exit"
           >
-        {viewMode === 'overview' && (
-          <OverviewView
-            sites={displayedSites}
-            functionalAreas={FUNCTIONAL_AREAS}
-            onSelectSite={handleSelectSite}
-            onSelectGlobalArea={handleSelectGlobalArea}
-          />
-        )}
+            {viewMode === 'overview' && (
+              <OverviewView
+                sites={displayedSites}
+                functionalAreas={FUNCTIONAL_AREAS}
+                deviceCountsBySite={deviceCountsBySite}
+                onSelectSite={handleSelectSite}
+                onSelectGlobalArea={handleSelectGlobalArea}
+                onOpenSettings={() => {
+                  sound.playClick();
+                  setViewMode('settings');
+                }}
+              />
+            )}
 
-        {viewMode === 'site_detail' && currentSite && (
-          <SiteDetailView
-            site={currentSite}
-            allFunctionalAreas={FUNCTIONAL_AREAS}
-            categories={CATEGORIES}
-            devices={DEVICES}
-            initialAreaId={selectedAreaId}
-            onBackToOverview={handleNavigateHome}
-            onSelectDevice={handleOpenDeviceDetail}
-            onOpenTopology={handleOpenTopology}
-            onPinFloatingWindow={handlePinFloatingWindow}
-            currentProfile={currentProfile}
-          />
-        )}
+            {viewMode === 'settings' && (
+              <SettingsView
+                availableSites={availableSiteCatalog}
+                allDevices={sourceDevices}
+                enabledDevicesCount={enabledDevices.length}
+                monitoringConfig={monitoringConfig}
+                onSaveMonitoringConfig={handleSaveMonitoringConfig}
+                onBackToOverview={handleNavigateHome}
+              />
+            )}
 
-        {viewMode === 'global_area' && currentArea && (
-          <GlobalAreaView
-            areaId={selectedAreaId}
-            sites={SITES}
-            devices={DEVICES}
-            functionalAreas={FUNCTIONAL_AREAS}
-            onBackToOverview={handleNavigateHome}
-            onSelectSiteArea={handleSelectSiteArea}
-          />
-        )}
+            {viewMode === 'themes' && (
+              <ThemesView
+                activeThemeId={activeThemeId}
+                fontOverride={fontOverride}
+                onSelectTheme={(id) => {
+                  sound.playClick();
+                  setActiveThemeId(id);
+                }}
+                onChangeFontOverride={(fontId) => {
+                  sound.playClick();
+                  setFontOverride(fontId);
+                }}
+                onBackToOverview={handleNavigateHome}
+              />
+            )}
 
-        {viewMode === 'topology' && currentSite && (
-          <NetworkTopologyView
-            site={currentSite}
-            initialNodes={PILAR_TOPOLOGY_NODES}
-            initialLinks={PILAR_TOPOLOGY_LINKS}
-            allSiteDevices={DEVICES.filter((d) => d.siteId === selectedSiteId)}
-            onSelectDevice={handleOpenDeviceDetail}
-            onBackToSite={() => setViewMode('site_detail')}
-            currentProfile={currentProfile}
-          />
-        )}
+            {viewMode === 'site_detail' && currentSite && (
+              <SiteDetailView
+                site={currentSite}
+                allFunctionalAreas={FUNCTIONAL_AREAS}
+                categories={CATEGORIES}
+                devices={enabledDevices}
+                initialAreaId={selectedAreaId}
+                onBackToOverview={handleNavigateHome}
+                onSelectDevice={handleOpenDeviceDetail}
+                onOpenTopology={handleOpenTopology}
+                onPinFloatingWindow={handlePinFloatingWindow}
+                currentProfile={currentProfile}
+              />
+            )}
+
+            {viewMode === 'global_area' && currentArea && (
+              <GlobalAreaView
+                areaId={selectedAreaId}
+                sites={configuredSites}
+                devices={enabledDevices}
+                functionalAreas={FUNCTIONAL_AREAS}
+                onBackToOverview={handleNavigateHome}
+                onSelectSiteArea={handleSelectSiteArea}
+              />
+            )}
+
+            {viewMode === 'topology' && currentSite && (
+              <NetworkTopologyView
+                key={`topology-${currentSite.id}`}
+                site={currentSite}
+                allSiteDevices={enabledDevices.filter((d) => d.siteId === selectedSiteId)}
+                onSelectDevice={handleOpenDeviceDetail}
+                onBackToSite={() => setViewMode('site_detail')}
+                currentProfile={currentProfile}
+              />
+            )}
           </motion.div>
         </AnimatePresence>
+        )}
       </main>
 
       {/* Modal: Device Complete Technical Diagnostics */}
       <AnimatePresence>
-      {selectedDeviceForModal && (
-        <DeviceDetailModal
-          key="device-modal"
-          device={selectedDeviceForModal}
-          onClose={handleCloseDeviceDetail}
-          onPinFloatingWindow={handlePinFloatingWindow}
-          onOpenTopology={handleOpenTopology}
-        />
-      )}
+        {activeModalDevice && (
+          <DeviceDetailModal
+            key="device-modal"
+            device={activeModalDevice}
+            monitoringConfig={monitoringConfig}
+            onClose={handleCloseDeviceDetail}
+            onPinFloatingWindow={handlePinFloatingWindow}
+            onOpenTopology={handleOpenTopology}
+          />
+        )}
       </AnimatePresence>
 
       {/* Drawer: Incident Correlation, Root Cause & Power/UPS Assessment */}
       <IncidentCorrelationDrawer
         isOpen={isIncidentsDrawerOpen}
         onClose={() => setIsIncidentsDrawerOpen(false)}
-        incidents={ACTIVE_INCIDENTS}
-        sites={SITES}
-        devices={DEVICES}
+        incidents={enabledIncidents}
+        sites={allResolvableSites}
+        devices={enabledDevices}
         onSelectDevice={handleOpenDeviceDetail}
         onSelectSite={handleSelectSite}
       />
 
       {/* Floating Draggable Diagnostic Windows Layer */}
       <FloatingWindowManager
-        windows={floatingWindows}
+        windows={syncedFloatingWindows}
         onCloseWindow={handleCloseFloatingWindow}
         onToggleMinimize={handleToggleMinimizeFloatingWindow}
         onUpdatePosition={(id: string, x: number, y: number) => {

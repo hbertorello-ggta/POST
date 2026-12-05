@@ -1,975 +1,1691 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { fadeVariants, popVariants, sidePanelVariants } from '../../lib/motion';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
-  TopologyNode,
-  TopologyLink,
-  Site,
+  Area,
+  AreaChart,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  AlertOctagon,
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRightLeft,
+  CheckCircle2,
+  ExternalLink,
+  Link as LinkIcon,
+  Maximize2,
+  Monitor,
+  Network,
+  Plus,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Server,
+  Settings2,
+  Sliders,
+  Sparkles,
+  Trash2,
+  Wifi,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {
   Device,
-  OperationalStatus,
+  DeviceType,
+  Site,
+  TopologyHoverItemBinding,
+  TopologyLink,
+  TopologyLinkMetricBinding,
+  TopologyNode,
+  ZabbixItemReading,
 } from '../../types/monitoring';
-import { computeTopologyStats } from '../../utils/monitoringLogic';
+import {
+  buildInitialSiteTopology,
+  clearLocalSiteTopology,
+  evaluateLinkLiveState,
+  formatZabbixReadingValue,
+  LinkLiveEvaluation,
+  loadLocalSiteTopology,
+  mergeLiveDeviceStatusIntoNodes,
+  saveLocalSiteTopology,
+} from '../../lib/topologyStorage';
+import {
+  fetchHostHistory,
+  fetchSiteTopologyRemote,
+  fetchZabbixItemValuesBatch,
+  LiveZabbixItemValue,
+  resetSiteTopologyRemote,
+  saveSiteTopologyRemote,
+} from '../../lib/zabbixApi';
+import { buildSyntheticItemsForDevice } from '../../lib/itemClassification';
+import { evaluateNodeHealth } from '../../lib/topologyNodeHealth';
+import { resolveNodeSprite, TOPOLOGY_SPRITE_GROUPS } from '../../lib/topologyAssets';
 import { StatusBadge } from '../common/StatusBadge';
 import { DeviceIcon } from '../common/DeviceIcon';
 import {
-  ZoomIn,
-  ZoomOut,
-  Maximize2,
-  RefreshCw,
-  Plus,
-  Trash2,
-  Link as LinkIcon,
-  Save,
-  Search,
-  ArrowLeft,
-  Info,
-  CheckCircle2,
-  AlertTriangle,
-  AlertOctagon,
-  HelpCircle,
-  ExternalLink,
-  Sliders,
-  Move,
-} from 'lucide-react';
+  ScreenPos,
+  TopologyIsometricScene,
+  TopologySceneHandle,
+} from './TopologyIsometricScene';
+import {
+  LinkMetricItemPicker,
+  NodeHoverItemPicker,
+} from './TopologyItemPicker';
+import { TopologyConfirmModals } from './TopologyConfirmModals';
+import { computeTopDownLayout } from '../../lib/topologyLayout';
+
+type PollIntervalOption = '1m' | '5m' | '10m' | 'Off';
+
+const POLL_MS: Record<PollIntervalOption, number | null> = {
+  '1m': 60_000,
+  '5m': 300_000,
+  '10m': 600_000,
+  Off: null,
+};
+
+interface LogicalNodePreset {
+  type: DeviceType;
+  role: TopologyNode['role'];
+  label: string;
+  sublabel: string;
+  ip: string;
+}
+
+const LOGICAL_NODE_PRESETS: LogicalNodePreset[] = [
+  { type: 'cloud', role: 'border', label: 'Internet / WAN', sublabel: 'Salida Externa', ip: 'WAN' },
+  { type: 'firewall', role: 'firewall', label: 'Firewall', sublabel: 'Perimetral', ip: '192.168.1.254' },
+  { type: 'router', role: 'router', label: 'Router / ISP', sublabel: 'Enlace ISP', ip: '192.168.1.253' },
+  { type: 'switch', role: 'core', label: 'Switch Core', sublabel: 'Core L3', ip: '192.168.1.1' },
+  { type: 'switch', role: 'access', label: 'Switch Área', sublabel: 'Acceso PoE', ip: '192.168.1.10' },
+  { type: 'server', role: 'server', label: 'Servidores', sublabel: 'Clúster', ip: '192.168.1.20' },
+  { type: 'ap', role: 'ap', label: 'Access Points', sublabel: 'WiFi Corp', ip: '192.168.1.30' },
+  { type: 'pc', role: 'other', label: 'PCs', sublabel: 'Estaciones', ip: 'DHCP' },
+  { type: 'printer', role: 'other', label: 'Impresoras', sublabel: 'Red Oficina', ip: '192.168.1.40' },
+  { type: 'ups', role: 'power_distribution', label: 'UPS', sublabel: 'Respaldo Eléctrico', ip: '192.168.1.50' },
+];
 
 interface NetworkTopologyViewProps {
   site: Site;
-  initialNodes: TopologyNode[];
-  initialLinks: TopologyLink[];
   allSiteDevices: Device[];
-  onBackToSite: () => void;
   onSelectDevice: (device: Device) => void;
+  onBackToSite: () => void;
   currentProfile: 'soporte' | 'admin';
 }
 
 export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
   site,
-  initialNodes,
-  initialLinks,
   allSiteDevices,
-  onBackToSite,
   onSelectDevice,
+  onBackToSite,
   currentProfile,
 }) => {
-  const [nodes, setNodes] = useState<TopologyNode[]>(initialNodes);
-  const [links, setLinks] = useState<TopologyLink[]>(initialLinks);
+  // Garantiza respeto absoluto a las coordenadas (x, y) persistidas,
+  // asignando fallback únicamente si algún nodo puntual viniera corrupto/sin coordenadas.
+  const sanitizePersistedCoordinates = useCallback(
+    (rawNodes: TopologyNode[]): TopologyNode[] =>
+      rawNodes.map((n, idx) => ({
+        ...n,
+        x: typeof n.x === 'number' && Number.isFinite(n.x) ? n.x : 300 + (idx % 5) * 140,
+        y: typeof n.y === 'number' && Number.isFinite(n.y) ? n.y : 200 + Math.floor(idx / 5) * 160,
+      })),
+    []
+  );
 
-  // Canvas Viewport transformation state (Pan & Zoom)
-  const [zoom, setZoom] = useState<number>(1);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [isPanning, setIsPanning] = useState(false);
-  const [startPan, setStartPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  // Layout guardado (posiciones manuales)
+  const [nodes, setNodes] = useState<TopologyNode[]>(() => {
+    const saved = loadLocalSiteTopology(site.id);
+    const base = saved
+      ? sanitizePersistedCoordinates(saved.nodes)
+      : buildInitialSiteTopology(site.id, allSiteDevices).nodes;
+    return mergeLiveDeviceStatusIntoNodes(base, allSiteDevices);
+  });
+  const [links, setLinks] = useState<TopologyLink[]>(() => {
+    const saved = loadLocalSiteTopology(site.id);
+    return saved
+      ? saved.links
+      : buildInitialSiteTopology(site.id, allSiteDevices).links;
+  });
 
-  // Node Dragging State
-  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
-  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  // Modo Configuración
+  const [isConfigMode, setIsConfigMode] = useState(false);
+  const [configTab, setConfigTab] = useState<'hosts' | 'presets'>('hosts');
+  const [hostSearch, setHostSearch] = useState('');
+  const [customLabel, setCustomLabel] = useState('');
+  const [customIp, setCustomIp] = useState('');
 
-  // Selection states
+  // Selección y hover
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [hoveredLinkId, setHoveredLinkId] = useState<string | null>(null);
+  const [showNodeItemPicker, setShowNodeItemPicker] = useState(false);
 
-  // Manual connection modal state
-  const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
-  const [newLinkSourceNodeId, setNewLinkSourceNodeId] = useState<string>('');
-  const [newLinkSourcePort, setNewLinkSourcePort] = useState<string>('GigE1/0/1');
-  const [newLinkTargetNodeId, setNewLinkTargetNodeId] = useState<string>('');
-  const [newLinkTargetPort, setNewLinkTargetPort] = useState<string>('GigE1/0/1');
-  const [newLinkSpeed, setNewLinkSpeed] = useState<string>('1 Gbps');
-  const [newLinkVlan, setNewLinkVlan] = useState<string>('VLAN 10 Corp');
+  // FASE 1: Modales de confirmación (Ordenar / Reset)
+  const [isOrderingOpen, setIsOrderingOpen] = useState(false);
+  const [isResettingOpen, setIsResettingOpen] = useState(false);
 
-  // Add node modal state
-  const [isAddNodeModalOpen, setIsAddNodeModalOpen] = useState(false);
-  const [selectedDeviceToAdd, setSelectedDeviceToAdd] = useState<string>('');
+  // Polling e ítems vivos de Zabbix
+  const [pollInterval, setPollInterval] = useState<PollIntervalOption>('1m');
+  const [isRefreshingItems, setIsRefreshingItems] = useState(false);
+  const [liveItemsMap, setLiveItemsMap] = useState<Record<string, LiveZabbixItemValue>>({});
+  const [trafficHistoryPoints, setTrafficHistoryPoints] = useState<{ time: string; value: number }[]>([]);
 
-  // Toast feedback state
+  // Cámara 3D y Zoom
+  const sceneRef = useRef<TopologySceneHandle>(null);
+  const [zoomPercent, setZoomPercent] = useState(100);
+
+  // Drag-to-connect desde la flechita inferior de cada nodo
+  const [connectingFromId, setConnectingFromId] = useState<string | null>(null);
+  const [connectCursor, setConnectCursor] = useState<{ x: number; y: number } | null>(null);
+  const [connectTargetId, setConnectTargetId] = useState<string | null>(null);
+  // Superficie de la escena: mismo espacio de coordenadas que el overlay SVG y
+  // las posiciones proyectadas (latestNodeScreensRef). NO usar viewportRef, que
+  // apunta al contenedor raíz (incluye el header) y produce el desfase del puntero.
+  const sceneSurfaceRef = useRef<HTMLDivElement>(null);
+  const connectLineRef = useRef<SVGLineElement>(null);
+  const connectDotRef = useRef<SVGCircleElement>(null);
+  const connectFrameRef = useRef<number | null>(null);
+
+  // Referencias DOM proyectadas 3D -> 2D para 60fps sin re-renders
+  const latestNodeScreensRef = useRef<Record<string, ScreenPos>>({});
+  const latestLinkScreensRef = useRef<Record<string, ScreenPos>>({});
+  const nodeOverlayRefs = useRef(new Map<string, HTMLDivElement>());
+  const nodeTooltipRef = useRef<HTMLDivElement>(null);
+  const linkTooltipRef = useRef<HTMLDivElement>(null);
+
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  // Compute graph statistics
-  const stats = computeTopologyStats(nodes, links);
-
-  // Selected entities
-  const selectedNode = nodes.find((n) => n.id === selectedNodeId);
-  const selectedLink = links.find((l) => l.id === selectedLinkId);
-  const selectedDevice = selectedNode?.deviceId
-    ? allSiteDevices.find((d) => d.id === selectedNode.deviceId)
-    : undefined;
-
-  // Zoom controls
-  const handleZoomIn = () => setZoom((z) => Math.min(z + 0.15, 2.2));
-  const handleZoomOut = () => setZoom((z) => Math.max(z - 0.15, 0.45));
-  const handleResetView = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  };
-
-  // Auto-Layout algorithm (Hierarchical Core -> Distribution -> Access)
-  const handleAutoLayout = () => {
-    const coreNodes = nodes.filter((n) => n.role === 'firewall' || n.role === 'core');
-    const distNodes = nodes.filter((n) => n.role === 'distribution');
-    const accessNodes = nodes.filter(
-      (n) => n.role === 'access' || n.role === 'server' || n.role === 'ap' || n.role === 'other'
-    );
-
-    const layouted = nodes.map((node) => {
-      if (node.role === 'firewall') {
-        return { ...node, x: 480, y: 60 };
-      }
-      if (node.role === 'core') {
-        return { ...node, x: 480, y: 190 };
-      }
-      if (node.role === 'distribution') {
-        const idx = distNodes.findIndex((n) => n.id === node.id);
-        const spacing = 500 / Math.max(distNodes.length, 1);
-        return { ...node, x: 230 + idx * 380, y: 340 };
-      }
-      // Access / devices
-      const idx = accessNodes.findIndex((n) => n.id === node.id);
-      const startX = 100;
-      const stepX = 800 / Math.max(accessNodes.length - 1, 1);
-      return { ...node, x: startX + idx * stepX, y: 500 };
-    });
-
-    setNodes(layouted);
-    showToast('Disposición jerárquica reorganizada automáticamente.');
-  };
-
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
+    window.setTimeout(() => setToastMessage(null), 2600);
+  }, []);
 
-  // Node Drag handlers
-  const handleMouseDownNode = (e: React.MouseEvent, nodeId: string) => {
-    e.stopPropagation();
-    const node = nodes.find((n) => n.id === nodeId);
-    if (!node) return;
-
-    setDraggingNodeId(nodeId);
-    setSelectedNodeId(nodeId);
+  // Hidrata topología del sitio al cambiar de sitio (sin reordenar automáticamente)
+  useEffect(() => {
+    let active = true;
+    const local = loadLocalSiteTopology(site.id);
+    const initial = local
+      ? { nodes: sanitizePersistedCoordinates(local.nodes), links: local.links }
+      : buildInitialSiteTopology(site.id, allSiteDevices);
+    setNodes(mergeLiveDeviceStatusIntoNodes(initial.nodes, allSiteDevices));
+    setLinks(initial.links);
+    setSelectedNodeId(null);
     setSelectedLinkId(null);
 
-    // Compute offset relative to node coordinates and pan/zoom
-    const clientX = e.clientX;
-    const clientY = e.clientY;
-    setDragOffset({
-      x: clientX / zoom - node.x,
-      y: clientY / zoom - node.y,
+    fetchSiteTopologyRemote(site.id).then((remote) => {
+      if (!active) return;
+      if (remote.persisted && Array.isArray(remote.nodes) && remote.nodes.length > 0) {
+        const sanitized = sanitizePersistedCoordinates(remote.nodes);
+        const merged = mergeLiveDeviceStatusIntoNodes(sanitized, allSiteDevices);
+        setNodes(merged);
+        setLinks(remote.links ?? []);
+        saveLocalSiteTopology(site.id, merged, remote.links ?? []);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [site.id]);
+
+  // Cada sitio arranca con la cámara isométrica ajustada a sus nodos.
+  useEffect(() => {
+    sceneRef.current?.resetCamera();
+  }, [site.id]);
+
+  // Sincroniza estado vivo de dispositivos cuando llega polling del dashboard
+  useEffect(() => {
+    setNodes((prev) => mergeLiveDeviceStatusIntoNodes(prev, allSiteDevices));
+  }, [allSiteDevices]);
+
+  // Auto-guarda cambios en localStorage y debounced en PostgreSQL
+  const saveTimerRef = useRef<number | null>(null);
+  const persistTopology = useCallback(
+    (nextNodes: TopologyNode[], nextLinks: TopologyLink[], immediate = false) => {
+      saveLocalSiteTopology(site.id, nextNodes, nextLinks);
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      const commit = async () => {
+        try {
+          await saveSiteTopologyRemote(site.id, nextNodes, nextLinks);
+        } catch {
+          // silencioso: el guardado local ya está hecho
+        }
+      };
+      if (immediate) {
+        void commit();
+      } else {
+        saveTimerRef.current = window.setTimeout(() => void commit(), 1200);
+      }
+    },
+    [site.id]
+  );
+
+  // Calcula los ítems a monitorear (hover items de nodos + bindings de links)
+  const trackedItemIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const node of nodes) {
+      for (const hi of node.hoverItems ?? []) ids.add(hi.itemid);
+    }
+    for (const link of links) {
+      if (link.metricBinding) ids.add(link.metricBinding.itemid);
+    }
+    return Array.from(ids);
+  }, [nodes, links]);
+
+  const seedLiveItems = useCallback((items: ZabbixItemReading[], hostid: string) => {
+    setLiveItemsMap((prev) => {
+      const next = { ...prev };
+      for (const it of items) {
+        next[it.itemid] = { ...it, hostid, state: (it as LiveZabbixItemValue).state ?? 0 } as LiveZabbixItemValue;
+      }
+      return next;
+    });
+  }, []);
+
+  const refreshTrackedItems = useCallback(
+    async (force: boolean) => {
+      if (trackedItemIds.length === 0) return;
+      setIsRefreshingItems(true);
+      try {
+        const res = await fetchZabbixItemValuesBatch(trackedItemIds, force);
+        setLiveItemsMap((prev) => {
+          const next = { ...prev };
+          for (const it of res.items) {
+            next[it.itemid] = it;
+          }
+          return next;
+        });
+      } catch {
+        // silencioso: mantiene valores previos
+      } finally {
+        setIsRefreshingItems(false);
+      }
+    },
+    [trackedItemIds]
+  );
+
+  useEffect(() => {
+    if (trackedItemIds.length === 0) return;
+    setLiveItemsMap((prev) => {
+      const next = { ...prev };
+      for (const id of trackedItemIds) {
+        if (!next[id]) {
+          next[id] = {
+            itemid: id,
+            key: '',
+            name: 'Cargando…',
+            value: '',
+            hostid: '',
+            state: 0,
+          } as LiveZabbixItemValue;
+        }
+      }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trackedItemIds.join(',')]);
+
+  useEffect(() => {
+    void refreshTrackedItems(false);
+    const ms = POLL_MS[pollInterval];
+    if (!ms) return;
+    const t = window.setInterval(() => void refreshTrackedItems(false), ms);
+    return () => window.clearInterval(t);
+  }, [refreshTrackedItems, pollInterval]);
+
+  // Evaluación en vivo de cada conexión (activo >0, estático 0, error rojo)
+  const linkEvalMap = useMemo(() => {
+    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+    const map: Record<string, LinkLiveEvaluation> = {};
+    for (const link of links) {
+      const src = nodeMap.get(link.sourceNodeId);
+      const tgt = nodeMap.get(link.targetNodeId);
+      map[link.id] = evaluateLinkLiveState(link, liveItemsMap, src?.status, tgt?.status);
+    }
+    return map;
+  }, [links, nodes, liveItemsMap]);
+
+  // Glow por nodo según los ítems que el usuario eligió para ese nodo.
+  // Rojo: falla el ping. Ámbar: falla otro ítem. Verde: todo OK. Gris: sin ítems / sin lectura.
+  const nodeHealthMap = useMemo(() => {
+    const map: Record<string, ReturnType<typeof evaluateNodeHealth>> = {};
+    for (const node of nodes) {
+      map[node.id] = evaluateNodeHealth(node, liveItemsMap);
+    }
+    return map;
+  }, [nodes, liveItemsMap]);
+
+  const selectedNode = useMemo(
+    () => nodes.find((n) => n.id === selectedNodeId) ?? null,
+    [nodes, selectedNodeId]
+  );
+  const selectedLink = useMemo(
+    () => links.find((l) => l.id === selectedLinkId) ?? null,
+    [links, selectedLinkId]
+  );
+
+  const hasDetailsPanel = Boolean(selectedNode || selectedLink);
+
+  const selectedDevice = useMemo(
+    () =>
+      selectedNode?.deviceId
+        ? allSiteDevices.find((d) => d.id === selectedNode.deviceId) ?? null
+        : null,
+    [selectedNode, allSiteDevices]
+  );
+
+  // Carga serie histórica para el mini gráfico del panel derecho "Detalles del Nodo"
+  useEffect(() => {
+    let active = true;
+    if (!selectedNode?.deviceId) {
+      setTrafficHistoryPoints([]);
+      return;
+    }
+    void (async () => {
+      try {
+        const res = await fetchHostHistory(selectedNode.deviceId!, '1h');
+        if (!active) return;
+        if (res.points?.length) {
+          setTrafficHistoryPoints(res.points.slice(-14).map((p) => ({ time: p.time, value: p.value })));
+        } else {
+          const synthetic = selectedNode.deviceId
+            ? buildSyntheticItemsForDevice((allSiteDevices.find((d) => d.id === selectedNode.deviceId) ?? null) as unknown as Device)
+            : [];
+          const base = synthetic.length > 0 ? 40 : 20;
+          setTrafficHistoryPoints(
+            Array.from({ length: 12 }, (_, i) => ({
+              time: `-${(11 - i) * 5}m`,
+              value: Math.max(1, Math.round(base + Math.sin(i) * base * 0.3)),
+            }))
+          );
+        }
+      } catch {
+        if (active) setTrafficHistoryPoints([]);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedNode?.deviceId]);
+
+  // Proyección 3D -> 2D directa al DOM para cero lag al orbitar/hacer zoom
+  const handleProjectPositions = useCallback(
+    (nodeScreens: Record<string, ScreenPos>, linkScreens: Record<string, ScreenPos>) => {
+      latestNodeScreensRef.current = nodeScreens;
+      latestLinkScreensRef.current = linkScreens;
+
+      for (const [id, el] of nodeOverlayRefs.current.entries()) {
+        const pos = nodeScreens[id];
+        if (!pos || !pos.visible) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          continue;
+        }
+        el.style.opacity = '1';
+        el.style.pointerEvents = 'auto';
+        el.style.transform = `translate3d(${pos.x}px, ${pos.y}px, 0) translate(-50%, 0)`;
+      }
+
+      if (hoveredNodeId && nodeTooltipRef.current) {
+        const pos = nodeScreens[hoveredNodeId];
+        if (pos?.visible) {
+          nodeTooltipRef.current.style.opacity = '1';
+          nodeTooltipRef.current.style.transform = `translate3d(${pos.x}px, ${Math.max(
+            18,
+            pos.y - 108
+          )}px, 0) translate(-50%, -100%)`;
+        } else {
+          nodeTooltipRef.current.style.opacity = '0';
+        }
+      }
+
+      if (hoveredLinkId && linkTooltipRef.current) {
+        const pos = linkScreens[hoveredLinkId];
+        if (pos?.visible) {
+          linkTooltipRef.current.style.opacity = '1';
+          linkTooltipRef.current.style.transform = `translate3d(${pos.x}px, ${Math.max(
+            24,
+            pos.y - 14
+          )}px, 0) translate(-50%, -100%)`;
+        } else {
+          linkTooltipRef.current.style.opacity = '0';
+        }
+      }
+    },
+    [hoveredNodeId, hoveredLinkId]
+  );
+
+  // Manejo de arrastre de conexión desde la flechita inferior de un nodo
+  useEffect(() => {
+    if (!connectingFromId) return;
+
+    const findTargetAtClient = (clientX: number, clientY: number): string | null => {
+      const rect = sceneSurfaceRef.current?.getBoundingClientRect();
+      if (!rect) return null;
+      const localX = clientX - rect.left;
+      const localY = clientY - rect.top;
+
+      let closestId: string | null = null;
+      let bestDist = 78; // radio cómodo alrededor del nodo proyectado
+      for (const [id, pos] of Object.entries(latestNodeScreensRef.current)) {
+        if (id === connectingFromId || !pos.visible) continue;
+        // El centro visual del hardware está ~36px arriba de la píldora inferior
+        const dx = localX - pos.x;
+        const dy = localY - (pos.y - 36);
+        const dist = Math.hypot(dx, dy);
+        if (dist < bestDist) {
+          bestDist = dist;
+          closestId = id;
+        }
+      }
+      return closestId;
+    };
+
+    // La línea y el punto se actualizan directo en el DOM a 60fps sin re-renders;
+    // React sólo re-renderiza cuando cambia el nodo objetivo detectado.
+    let pendingEvent: PointerEvent | null = null;
+    let lastTargetId: string | null = null;
+
+    const applyFrame = () => {
+      connectFrameRef.current = null;
+      const ev = pendingEvent;
+      if (!ev) return;
+      pendingEvent = null;
+
+      const rect = sceneSurfaceRef.current?.getBoundingClientRect();
+      if (rect) {
+        const x = ev.clientX - rect.left;
+        const y = ev.clientY - rect.top;
+        connectLineRef.current?.setAttribute('x2', String(x));
+        connectLineRef.current?.setAttribute('y2', String(y));
+        connectDotRef.current?.setAttribute('cx', String(x));
+        connectDotRef.current?.setAttribute('cy', String(y));
+      }
+
+      const targetId = findTargetAtClient(ev.clientX, ev.clientY);
+      if (targetId !== lastTargetId) {
+        lastTargetId = targetId;
+        setConnectTargetId(targetId);
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      pendingEvent = ev;
+      if (connectFrameRef.current == null) {
+        connectFrameRef.current = requestAnimationFrame(applyFrame);
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (connectFrameRef.current != null) {
+        cancelAnimationFrame(connectFrameRef.current);
+        connectFrameRef.current = null;
+      }
+      pendingEvent = null;
+      const targetId = findTargetAtClient(ev.clientX, ev.clientY);
+      if (targetId && targetId !== connectingFromId) {
+        const exists = links.some(
+          (l) =>
+            (l.sourceNodeId === connectingFromId && l.targetNodeId === targetId) ||
+            (l.sourceNodeId === targetId && l.targetNodeId === connectingFromId)
+        );
+        if (exists) {
+          showToast('Ya existe una conexión entre esos dos nodos.');
+        } else {
+          const newLink: TopologyLink = {
+            id: `link-${Date.now()}`,
+            siteId: site.id,
+            sourceNodeId: connectingFromId,
+            sourcePort: 'Puerto',
+            targetNodeId: targetId,
+            targetPort: 'Puerto',
+            speed: '1 Gbps',
+            status: 'normal',
+            trafficRxMbps: 0,
+            trafficTxMbps: 0,
+            errors: 0,
+            vlan: 'Enlace manual',
+            isManual: true,
+            discoveryProtocol: 'Manual',
+          };
+          const nextLinks = [...links, newLink];
+          setLinks(nextLinks);
+          persistTopology(nodes, nextLinks, true);
+          setSelectedLinkId(newLink.id);
+          setSelectedNodeId(null);
+          showToast('Conexión creada. Podés elegir el ítem de tráfico en el panel derecho.');
+        }
+      }
+      setConnectingFromId(null);
+      setConnectCursor(null);
+      setConnectTargetId(null);
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      if (connectFrameRef.current != null) {
+        cancelAnimationFrame(connectFrameRef.current);
+        connectFrameRef.current = null;
+      }
+    };
+  }, [connectingFromId, links, nodes, persistTopology, showToast, site.id]);
+
+  // Acciones de edición de nodos y enlaces
+  const handleMoveNode = useCallback(
+    (nodeId: string, x: number, y: number) => {
+      setNodes((prev) => {
+        const next = prev.map((n) => (n.id === nodeId ? { ...n, x, y } : n));
+        persistTopology(next, links);
+        return next;
+      });
+    },
+    [links, persistTopology]
+  );
+
+  // Hosts disponibles para agregar en Modo Configuración
+  const alreadyAddedDeviceIds = useMemo(
+    () => new Set(nodes.map((n) => n.deviceId).filter(Boolean) as string[]),
+    [nodes]
+  );
+
+  const handleAddDeviceNode = (device: Device) => {
+    if (alreadyAddedDeviceIds.has(device.id)) return;
+    const newNode: TopologyNode = {
+      id: `node-${device.id}`,
+      deviceId: device.id,
+      siteId: site.id,
+      label: customLabel.trim() || device.name,
+      sublabel: device.model || device.type.toUpperCase(),
+      modelName: device.model,
+      type: device.type,
+      role: inferRoleFromDevice(device),
+      x: Math.round(300 + Math.random() * 360),
+      y: Math.round(200 + Math.random() * 240),
+      status: device.status,
+      ip: device.ip || 'Sin IP',
+      portsTotal: device.telemetry.portsTotal ?? device.telemetry.totalPorts,
+      portsActive: device.telemetry.portsActive ?? device.telemetry.activePortsCount,
+    };
+    const nextNodes = [...nodes, newNode];
+    setNodes(nextNodes);
+    persistTopology(nextNodes, links, true);
+    setSelectedNodeId(newNode.id);
+    setCustomLabel('');
+    setCustomIp('');
+    showToast(`Equipo ${device.name} agregado al plano.`);
+  };
+
+  const handleAddPresetNode = (preset: LogicalNodePreset) => {
+    const newNode: TopologyNode = {
+      id: `node-logical-${Date.now()}`,
+      siteId: site.id,
+      label: customLabel.trim() || preset.label,
+      sublabel: preset.sublabel,
+      modelName: preset.sublabel,
+      type: preset.type,
+      role: preset.role,
+      x: Math.round(300 + Math.random() * 360),
+      y: Math.round(200 + Math.random() * 240),
+      status: 'normal',
+      ip: customIp.trim() || preset.ip,
+    };
+    const nextNodes = [...nodes, newNode];
+    setNodes(nextNodes);
+    persistTopology(nextNodes, links, true);
+    setSelectedNodeId(newNode.id);
+    setCustomLabel('');
+    setCustomIp('');
+    showToast(`Nodo lógico ${newNode.label} agregado.`);
+  };
+
+  const handleUpdateNodeHoverItems = (nodeId: string, hoverItems: TopologyHoverItemBinding[]) => {
+    const nextNodes = nodes.map((n) => (n.id === nodeId ? { ...n, hoverItems } : n));
+    setNodes(nextNodes);
+    persistTopology(nextNodes, links, true);
+  };
+
+  const handleUpdateNodeMeta = (nodeId: string, patch: Partial<TopologyNode>) => {
+    setNodes((prev) => {
+      const next = prev.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
+      persistTopology(next, links);
+      return next;
     });
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (draggingNodeId) {
-      const newX = Math.round(e.clientX / zoom - dragOffset.x);
-      const newY = Math.round(e.clientY / zoom - dragOffset.y);
-
-      setNodes((prev) =>
-        prev.map((n) => (n.id === draggingNodeId ? { ...n, x: newX, y: newY } : n))
-      );
-    } else if (isPanning) {
-      setPan({
-        x: e.clientX - startPan.x,
-        y: e.clientY - startPan.y,
-      });
-    }
+  const handleDeleteNode = (nodeId: string) => {
+    const nextNodes = nodes.filter((n) => n.id !== nodeId);
+    const nextLinks = links.filter(
+      (l) => l.sourceNodeId !== nodeId && l.targetNodeId !== nodeId
+    );
+    setNodes(nextNodes);
+    setLinks(nextLinks);
+    persistTopology(nextNodes, nextLinks, true);
+    setSelectedNodeId(null);
+    showToast('Nodo eliminado.');
   };
 
-  const handleMouseUp = () => {
-    setDraggingNodeId(null);
-    setIsPanning(false);
-  };
-
-  // Canvas Pan Handlers
-  const handleMouseDownCanvas = (e: React.MouseEvent) => {
-    if (e.target === containerRef.current || (e.target as HTMLElement).tagName === 'svg') {
-      setIsPanning(true);
-      setStartPan({
-        x: e.clientX - pan.x,
-        y: e.clientY - pan.y,
-      });
-      setSelectedNodeId(null);
-      setSelectedLinkId(null);
-    }
-  };
-
-  // Create Manual Link
-  const handleCreateManualLink = () => {
-    if (!newLinkSourceNodeId || !newLinkTargetNodeId) return;
-    if (newLinkSourceNodeId === newLinkTargetNodeId) {
-      showToast('No es posible conectar un dispositivo a sí mismo.');
-      return;
-    }
-
-    const newLink: TopologyLink = {
-      id: `manual-link-${Date.now()}`,
-      siteId: site.id,
-      sourceNodeId: newLinkSourceNodeId,
-      sourcePort: newLinkSourcePort,
-      targetNodeId: newLinkTargetNodeId,
-      targetPort: newLinkTargetPort,
-      speed: newLinkSpeed,
-      status: 'normal',
-      trafficRxMbps: 12.4,
-      trafficTxMbps: 18.2,
-      errors: 0,
-      vlan: newLinkVlan,
-      isManual: true,
-      discoveryProtocol: 'Manual',
-    };
-
-    setLinks((prev) => [...prev, newLink]);
-    setIsConnectModalOpen(false);
-    showToast('Enlace manual creado en la topología con éxito.');
-  };
-
-  // Delete Link
   const handleDeleteLink = (linkId: string) => {
-    setLinks((prev) => prev.filter((l) => l.id !== linkId));
+    const nextLinks = links.filter((l) => l.id !== linkId);
+    setLinks(nextLinks);
+    persistTopology(nodes, nextLinks, true);
     setSelectedLinkId(null);
-    showToast('Enlace removido del diagrama de topología.');
+    showToast('Conexión eliminada.');
   };
 
-  // Add Device Node to Canvas
-  const handleAddNodeToDiagram = () => {
-    if (!selectedDeviceToAdd) return;
-    const dev = allSiteDevices.find((d) => d.id === selectedDeviceToAdd);
-    if (!dev) return;
+  // FASE 1: botón "Ordenar" abre el modal; la ejecución ocurre al confirmar.
+  const handleAutoLayout = () => {
+    setIsOrderingOpen(true);
+  };
 
-    // Check if node already exists
-    if (nodes.some((n) => n.deviceId === dev.id)) {
-      showToast('Este equipo ya está presente en el diagrama.');
-      return;
+  const handleConfirmOrder = () => {
+    setIsOrderingOpen(false);
+    // FASE 2: layout Top-Down con cero superposición (anchos de subárbol).
+    const positionMap = computeTopDownLayout(nodes, links);
+    const nextNodes = nodes.map((n) => {
+      const pos = positionMap[n.id];
+      return pos ? { ...n, x: pos.x, y: pos.y } : n;
+    });
+    setNodes(nextNodes);
+    persistTopology(nextNodes, links, true);
+    sceneRef.current?.resetCamera();
+    showToast('Topología reorganizada jerárquicamente.');
+  };
+
+  const handleCancelOrder = () => setIsOrderingOpen(false);
+
+  // FASE 3: Guardado explícito inmediato cancelando cualquier debounce pendiente
+  const handleSaveExplicit = async () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
     }
-
-    const newNode: TopologyNode = {
-      id: `node-${dev.id}`,
-      deviceId: dev.id,
-      siteId: site.id,
-      label: dev.name,
-      sublabel: dev.model.split(' ')[0],
-      type: dev.type,
-      role: dev.type === 'switch' ? 'access' : dev.type === 'server' ? 'server' : 'other',
-      x: 480 + (Math.random() * 100 - 50),
-      y: 420 + (Math.random() * 80 - 40),
-      status: dev.status,
-      ip: dev.ip,
-    };
-
-    setNodes((prev) => [...prev, newNode]);
-    setIsAddNodeModalOpen(false);
-    showToast(`Equipo ${dev.name} agregado al lienzo.`);
+    saveLocalSiteTopology(site.id, nodes, links);
+    const res = await saveSiteTopologyRemote(site.id, nodes, links);
+    showToast(
+      res.persisted
+        ? `Topología de ${site.id} guardada en servidor.`
+        : `Topología de ${site.id} guardada localmente.`
+    );
   };
 
-  // Save layout action
-  const handleSaveLayout = () => {
-    showToast('Disposición visual guardada correctamente en el perfil del sitio.');
+  // FASE 1: botón "Reset" abre el modal crítico; el borrado ocurre al confirmar.
+  const handleRequestReset = () => {
+    setIsResettingOpen(true);
   };
+
+  const handleConfirmReset = async () => {
+    setIsResettingOpen(false);
+    clearLocalSiteTopology(site.id);
+    await resetSiteTopologyRemote(site.id);
+    const fresh = buildInitialSiteTopology(site.id, allSiteDevices);
+    const merged = mergeLiveDeviceStatusIntoNodes(fresh.nodes, allSiteDevices);
+    setNodes(merged);
+    setLinks(fresh.links);
+    setSelectedNodeId(null);
+    setSelectedLinkId(null);
+    sceneRef.current?.resetCamera();
+    showToast(`Topología de ${site.id} restablecida.`);
+  };
+
+  const handleCancelReset = () => setIsResettingOpen(false);
+
+  const filteredSiteDevices = useMemo(() => {
+    const q = hostSearch.trim().toLowerCase();
+    return allSiteDevices.filter(
+      (d) =>
+        !q ||
+        d.name.toLowerCase().includes(q) ||
+        d.ip.toLowerCase().includes(q) ||
+        d.type.toLowerCase().includes(q)
+    );
+  }, [allSiteDevices, hostSearch]);
+
+  const hoveredNode = useMemo(
+    () => nodes.find((n) => n.id === hoveredNodeId) ?? null,
+    [nodes, hoveredNodeId]
+  );
+  const hoveredLink = useMemo(
+    () => links.find((l) => l.id === hoveredLinkId) ?? null,
+    [links, hoveredLinkId]
+  );
+
+  // Métricas del tooltip de nodo (ítems configurados por el usuario)
+  const hoveredNodeMetrics = useMemo(() => {
+    if (!hoveredNode) return [];
+    const items = hoveredNode.hoverItems ?? [];
+    return items.map((hi) => {
+      const live = liveItemsMap[hi.itemid];
+      const fmt = live
+        ? formatZabbixReadingValue(live.value, live.units || hi.units || '')
+        : { formatted: '…', isError: true };
+      return {
+        key: hi.itemid,
+        label: hi.name,
+        value: fmt.formatted,
+        isError: fmt.isError || (live ? (live.state === 1 || (live.error ?? '') !== '') : false),
+      };
+    });
+  }, [hoveredNode, liveItemsMap]);
+
+  const connectStartScreen =
+    connectingFromId != null ? latestNodeScreensRef.current[connectingFromId] : undefined;
+
+  function inferRoleFromDevice(dev: Device): TopologyNode['role'] {
+    const nameUpper = dev.name.toUpperCase();
+    if (dev.type === 'firewall') return 'firewall';
+    if (dev.type === 'router' || dev.type === 'link' || dev.type === 'border') return 'router';
+    if (dev.type === 'cloud') return 'border';
+    if (dev.type === 'switch') {
+      if (nameUpper.includes('CORE') || nameUpper.includes('CR-')) return 'core';
+      if (nameUpper.includes('DIST') || nameUpper.includes('AGG')) return 'distribution';
+      return 'access';
+    }
+    if (dev.type === 'ap' || dev.type === 'access_point') return 'ap';
+    if (dev.type === 'server' || dev.type === 'esxi' || dev.type === 'pserver') return 'server';
+    if (dev.type === 'storage') return 'storage';
+    if (dev.type === 'ups' || dev.type === 'pdu') return 'power_distribution';
+    return 'other';
+  }
 
   return (
-    <div
-      className="relative w-full h-[calc(100vh-64px)] flex flex-col bg-[#070A0F] overflow-hidden select-none"
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-    >
-      {/* Top Topology Control Toolbar */}
-      <div className="z-30 w-full glass-panel border-b border-slate-800/80 px-4 py-2.5 flex items-center justify-between gap-3">
+    <div className="relative flex flex-col theme-app-shell overflow-hidden h-[calc(100vh-9.5rem)] min-h-[540px]">
+      {/* 1. BARRA SUPERIOR (Volver + título + refresco + Modo Configuración) */}
+      <header className="z-30 w-full theme-topbar px-4 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             onClick={onBackToSite}
-            className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-100 hover:border-slate-700 transition-colors"
+            className="p-2 rounded-[var(--radius-button)] theme-btn theme-text-secondary hover:text-[var(--accent-primary)] transition-colors"
             title="Volver a la vista del sitio"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono tracking-widest uppercase text-cyan-400 font-semibold">
-                Topología de Red & Switches
-              </span>
-              <span className="text-slate-600">·</span>
-              <span className="text-xs text-slate-400 font-medium">{site.fullName}</span>
-            </div>
-            <h1 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-              <span>Diagrama Lógico de Interconexión</span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">
-                {stats.totalNodes} Nodos · {stats.totalLinks} Enlaces ({stats.manualLinks} manuales)
-              </span>
-            </h1>
+            <h2 className="text-sm font-bold theme-text-primary font-display flex items-center gap-2">
+              <Network className="w-4 h-4 theme-text-accent" />
+              Topología de Red
+            </h2>
+            <p className="text-[10px] theme-text-muted">
+              {site.name} · {nodes.length} nodos · {links.length} enlaces
+            </p>
           </div>
         </div>
 
-        {/* Action Controls & Legend */}
         <div className="flex items-center gap-2">
-          {/* Zoom & Fit View */}
-          <div className="flex items-center rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-slate-400">
-            <button
-              onClick={handleZoomIn}
-              className="p-1.5 hover:text-cyan-400 hover:bg-slate-800/60 rounded"
-              title="Acercar (Zoom In)"
-            >
-              <ZoomIn className="w-4 h-4" />
-            </button>
-            <button
-              onClick={handleZoomOut}
-              className="p-1.5 hover:text-cyan-400 hover:bg-slate-800/60 rounded"
-              title="Alejar (Zoom Out)"
-            >
-              <ZoomOut className="w-4 h-4" />
-            </button>
-            <button
-              onClick={handleResetView}
-              className="px-2 py-1 text-[11px] font-mono hover:text-cyan-400 hover:bg-slate-800/60 rounded"
-              title="Restablecer Vista (100%)"
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-          </div>
-
-          {/* Auto Layout */}
           <button
-            onClick={handleAutoLayout}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-slate-300 border border-slate-800 hover:text-cyan-400 hover:border-slate-700 text-xs font-medium transition-colors"
-            title="Auto-organizar jerárquicamente por niveles (Core, Distribución, Acceso)"
+            onClick={() => void refreshTrackedItems(true)}
+            disabled={isRefreshingItems}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-button)] text-xs font-semibold border theme-btn theme-text-accent disabled:opacity-50"
+            title="Actualizar lecturas Zabbix ahora"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Auto-organizar</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingItems ? 'animate-spin' : ''}`} />
+            Refrescar
           </button>
 
-          {/* Admin Management Tools */}
-          {currentProfile === 'admin' && (
-            <>
+          <div className="flex items-center rounded-[var(--radius-button)] border theme-btn overflow-hidden">
+            {(['1m', '5m', '10m', 'Off'] as PollIntervalOption[]).map((opt) => (
               <button
-                onClick={() => setIsConnectModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-950/60 text-cyan-300 border border-cyan-800/60 hover:bg-cyan-900/50 text-xs font-medium transition-colors"
-                title="Crear enlace manual entre dos dispositivos"
+                key={opt}
+                onClick={() => setPollInterval(opt)}
+                className={`px-2 py-1 text-[10px] font-mono transition-colors ${
+                  pollInterval === opt
+                    ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                    : 'theme-text-muted hover:text-[var(--accent-primary)]'
+                }`}
+                title={opt === 'Off' ? 'Sin auto-refresco' : `Auto-refresco cada ${opt}`}
               >
-                <LinkIcon className="w-3.5 h-3.5 text-cyan-400" />
-                <span className="hidden md:inline">Enlace Manual</span>
+                {opt}
               </button>
+            ))}
+          </div>
 
-              <button
-                onClick={() => setIsAddNodeModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-slate-300 border border-slate-800 hover:border-slate-700 text-xs font-medium transition-colors"
-                title="Agregar nodo al lienzo"
-              >
-                <Plus className="w-3.5 h-3.5 text-slate-400" />
-                <span className="hidden md:inline">Agregar Nodo</span>
-              </button>
+          <button
+            onClick={() => setIsConfigMode((v) => !v)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-button)] text-xs font-semibold border transition-all ${
+              isConfigMode
+                ? 'theme-btn-accent'
+                : 'theme-btn theme-text-accent'
+            }`}
+          >
+            <Settings2 className="w-3.5 h-3.5" />
+            <span>{isConfigMode ? 'Modo Config: ON' : 'Modo Configuración'}</span>
+          </button>
+        </div>
+      </header>
 
-              <button
-                onClick={handleSaveLayout}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-slate-300 border border-slate-800 hover:border-slate-700 text-xs font-medium transition-colors"
-                title="Guardar disposición visual del diagrama"
-              >
-                <Save className="w-3.5 h-3.5 text-slate-400" />
-                <span className="hidden lg:inline">Guardar Vista</span>
-              </button>
-            </>
-          )}
+      {/* 2. FILA DE 4 KPI CARDS */}
+      <div className="z-20 px-4 pt-3 pb-2 grid grid-cols-2 lg:grid-cols-4 gap-3 bg-gradient-to-b from-[var(--bg-app)] to-transparent pointer-events-none">
+        <div className="pointer-events-auto theme-card px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-lg">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-[var(--status-ok-bg)] border border-[var(--status-ok-border)] flex items-center justify-center text-[var(--status-ok-text)] shrink-0">
+              <CheckCircle2 className="w-4.5 h-4.5" />
+            </div>
+            <div>
+              <div className="text-[10px] font-mono uppercase theme-text-muted">Salud General</div>
+              <div className="text-lg font-bold theme-text-primary leading-tight">
+                {nodes.filter((n) => nodeHealthMap[n.id]?.tone === 'ok').length}/{nodes.length}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="pointer-events-auto theme-card px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-lg">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-[var(--radius-button)] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center theme-text-accent shrink-0">
+              <Monitor className="w-4.5 h-4.5" />
+            </div>
+            <div>
+              <div className="text-[10px] font-mono uppercase theme-text-muted">Dispositivos</div>
+              <div className="text-lg font-bold theme-text-primary leading-tight">{nodes.length}</div>
+            </div>
+          </div>
+          <span className="text-[10px] theme-text-muted">en mapa</span>
+        </div>
+
+        <div className="pointer-events-auto theme-card px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-lg">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-[var(--radius-button)] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center theme-text-accent shrink-0">
+              <ArrowRightLeft className="w-4.5 h-4.5" />
+            </div>
+            <div>
+              <div className="text-[10px] font-mono uppercase theme-text-muted">Tráfico Actual</div>
+              <div className="text-lg font-bold theme-text-primary leading-tight">
+                {(() => {
+                  let total = 0;
+                  for (const link of links) {
+                    const ev = linkEvalMap[link.id];
+                    if (ev?.bpsEquivalent) total += ev.bpsEquivalent;
+                  }
+                  if (total >= 1_000_000_000) return `${(total / 1_000_000_000).toFixed(1)} Gbps`;
+                  if (total >= 1_000_000) return `${(total / 1_000_000).toFixed(0)} Mbps`;
+                  return `${Math.round(total / 1_000)} Kbps`;
+                })()}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="pointer-events-auto theme-card px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-lg">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-[var(--radius-button)] bg-[var(--status-warn-bg)] border border-[var(--status-warn-border)] flex items-center justify-center text-[var(--status-warn-text)] shrink-0">
+              <AlertTriangle className="w-4.5 h-4.5" />
+            </div>
+            <div>
+              <div className="text-[10px] font-mono uppercase theme-text-muted">Alertas</div>
+              <div className="text-lg font-bold theme-text-primary leading-tight">
+                {nodes.filter((n) => {
+                  const t = nodeHealthMap[n.id]?.tone;
+                  return t === 'warn' || t === 'crit';
+                }).length}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Main Interactive Canvas Area */}
-      <div
-        ref={containerRef}
-        onMouseDown={handleMouseDownCanvas}
-        className="relative flex-1 w-full h-full cursor-grab active:cursor-grabbing overflow-hidden"
-        style={{
-          backgroundImage:
-            'radial-gradient(rgba(51, 65, 85, 0.25) 1px, transparent 1px)',
-          backgroundSize: '24px 24px',
-        }}
-      >
-        {/* SVG Drawing Layer for Links */}
-        <svg
-          className="absolute inset-0 w-full h-full pointer-events-none"
-          style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            transformOrigin: '0 0',
+      {/* 3. ESCENA ISOMÉTRICA 2.5D */}
+      <div ref={sceneSurfaceRef} className="relative flex-1 min-h-0">
+        <TopologyIsometricScene
+          ref={sceneRef}
+          nodes={nodes}
+          links={links}
+          linkEvalMap={linkEvalMap}
+          nodeHealthMap={nodeHealthMap}
+          isConfigMode={isConfigMode}
+          selectedNodeId={selectedNodeId}
+          selectedLinkId={selectedLinkId}
+          hoveredNodeId={hoveredNodeId}
+          hoveredLinkId={hoveredLinkId}
+          connectTargetNodeId={connectTargetId}
+          isConnectingArrow={Boolean(connectingFromId)}
+          onHoverNode={setHoveredNodeId}
+          onHoverLink={setHoveredLinkId}
+          onSelectNode={(id) => {
+            setSelectedNodeId(id);
+            setShowNodeItemPicker(false);
           }}
-        >
-          {links.map((link) => {
-            const srcNode = nodes.find((n) => n.id === link.sourceNodeId);
-            const tgtNode = nodes.find((n) => n.id === link.targetNodeId);
-            if (!srcNode || !tgtNode) return null;
+          onSelectLink={setSelectedLinkId}
+          onMoveNode={handleMoveNode}
+          onZoomPercentChange={setZoomPercent}
+          onProjectPositions={handleProjectPositions}
+        />
 
-            const isSelected = selectedLinkId === link.id;
-            const isDegraded = link.status === 'critical' || link.status === 'warning';
-
-            // Coordinates: connect centers of node boxes (node width approx 150px, height 64px)
-            const x1 = srcNode.x + 75;
-            const y1 = srcNode.y + 32;
-            const x2 = tgtNode.x + 75;
-            const y2 = tgtNode.y + 32;
-
-            const strokeColor =
-              link.status === 'critical'
-                ? '#EF4444'
-                : link.status === 'warning'
-                ? '#F59E0B'
-                : '#06B6D4';
-
-            return (
-              <g
-                key={link.id}
-                className="pointer-events-auto cursor-pointer group"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedLinkId(link.id);
-                  setSelectedNodeId(null);
-                }}
-              >
-                {/* Invisible wider hit area for easy clicking */}
-                <line
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  stroke="transparent"
-                  strokeWidth={16}
-                />
-                {/* Visible link line */}
-                <line
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  stroke={strokeColor}
-                  strokeWidth={isSelected ? 4 : isDegraded ? 2.5 : 2}
-                  strokeDasharray={link.isManual ? '6 4' : undefined}
-                  className="transition-all group-hover:stroke-cyan-300"
-                />
-
-                {/* Midpoint badge for link speed or errors */}
-                <circle
-                  cx={(x1 + x2) / 2}
-                  cy={(y1 + y2) / 2}
-                  r={isDegraded ? 6 : 4}
-                  fill={strokeColor}
-                  stroke="#070A0F"
-                  strokeWidth={2}
-                />
-              </g>
-            );
-          })}
-        </svg>
-
-        {/* HTML Layer for Draggable Nodes */}
-        <div
-          className="absolute inset-0 w-full h-full pointer-events-none"
-          style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            transformOrigin: '0 0',
-          }}
-        >
+        {/* Píldoras de etiquetas de cada nodo + flechita inferior en Modo Configuración */}
+        <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden">
           {nodes.map((node) => {
+            const tone = nodeHealthMap[node.id]?.tone ?? 'neutral';
             const isSelected = selectedNodeId === node.id;
-            const isCritical = node.status === 'critical';
-            const isWarning = node.status === 'warning';
+            const isTarget = connectTargetId === node.id;
 
             return (
               <div
                 key={node.id}
-                onMouseDown={(e) => handleMouseDownNode(e, node.id)}
-                className={`absolute pointer-events-auto w-44 rounded-xl p-3 border transition-shadow cursor-move flex flex-col justify-between ${
-                  isCritical
-                    ? 'border-rose-600/80 bg-rose-950/80 shadow-lg shadow-rose-950/40 text-rose-200'
-                    : isWarning
-                    ? 'border-amber-600/80 bg-amber-950/80 shadow-lg shadow-amber-950/40 text-amber-200'
-                    : isSelected
-                    ? 'border-cyan-400 bg-slate-900/95 shadow-xl shadow-cyan-950/50 text-slate-100 ring-2 ring-cyan-500/40'
-                    : 'border-slate-800 bg-slate-950/90 shadow-md text-slate-200 hover:border-slate-700 hover:bg-slate-900/90'
-                }`}
-                style={{
-                  left: `${node.x}px`,
-                  top: `${node.y}px`,
+                ref={(el) => {
+                  if (el) nodeOverlayRefs.current.set(node.id, el);
+                  else nodeOverlayRefs.current.delete(node.id);
                 }}
+                style={{ left: 0, top: 0, opacity: 0 }}
+                className="absolute will-change-transform flex flex-col items-center gap-1"
               >
-                {/* Top Node Header: Icon + Status */}
-                <div className="flex items-start justify-between gap-1 mb-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-5 h-5 rounded bg-slate-900/80 border border-slate-700/60 flex items-center justify-center text-cyan-400">
-                      <DeviceIcon type={node.type} className="w-3.5 h-3.5" />
-                    </div>
-                    <span className="text-[9px] uppercase font-mono font-bold tracking-wider px-1 rounded bg-slate-900 border border-slate-800 text-slate-400">
-                      {node.role}
-                    </span>
-                  </div>
-
+                <button
+                  type="button"
+                  onMouseEnter={() => setHoveredNodeId(node.id)}
+                  onMouseLeave={() => setHoveredNodeId((prev) => (prev === node.id ? null : prev))}
+                  onClick={() => {
+                    setSelectedNodeId(node.id);
+                    setSelectedLinkId(null);
+                    setShowNodeItemPicker(false);
+                  }}
+                  className={`px-2.5 py-1 theme-card text-[11px] font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                    isTarget
+                      ? 'theme-btn-accent scale-110 ring-2 ring-[var(--accent-primary)]'
+                      : isSelected
+                      ? 'theme-card-elevated theme-text-primary ring-1 ring-[var(--accent-primary)]'
+                      : 'theme-text-primary hover:border-[var(--accent-primary)]'
+                  }`}
+                >
                   <span
-                    className={`w-2 h-2 rounded-full ${
-                      isCritical
-                        ? 'bg-rose-500 animate-pulse'
-                        : isWarning
-                        ? 'bg-amber-400'
-                        : 'bg-emerald-400'
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      tone === 'crit'
+                        ? 'bg-[var(--status-crit-text)] shadow-[0_0_8px_var(--status-crit-border)]'
+                        : tone === 'warn'
+                        ? 'bg-[var(--status-warn-text)] shadow-[0_0_8px_var(--status-warn-border)]'
+                        : tone === 'ok'
+                        ? 'bg-[var(--status-ok-text)] shadow-[0_0_8px_var(--status-ok-border)]'
+                        : 'bg-[var(--status-unknown-text)]'
                     }`}
                   />
-                </div>
+                  <span className="max-w-[140px] truncate">{node.label}</span>
+                </button>
 
-                {/* Node Label & Sublabel */}
-                <div className="font-mono text-xs font-bold truncate leading-tight">
-                  {node.label}
-                </div>
-                <div className="text-[10px] text-slate-400 truncate mt-0.5 font-sans">
-                  {node.sublabel}
-                </div>
-
-                {/* Bottom Node Meta: IP & Ports */}
-                <div className="mt-2 pt-1.5 border-t border-slate-800/80 flex items-center justify-between text-[10px] font-mono text-slate-400">
-                  <span>{node.ip}</span>
-                  {node.portsTotal && (
-                    <span className="text-cyan-400">
-                      {node.portsActive}/{node.portsTotal}p
-                    </span>
-                  )}
-                </div>
+                {isConfigMode && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const rect = sceneSurfaceRef.current?.getBoundingClientRect();
+                      setConnectingFromId(node.id);
+                      if (rect) {
+                        setConnectCursor({
+                          x: e.clientX - rect.left,
+                          y: e.clientY - rect.top,
+                        });
+                      }
+                    }}
+                    title="Hacé clic y arrastrá sin soltar hasta otro nodo para conectarlo"
+                    className={`w-6 h-6 rounded-full flex items-center justify-center border transition-all cursor-crosshair shadow-md ${
+                      connectingFromId === node.id
+                        ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)] scale-110'
+                        : 'bg-[var(--bg-surface)] text-[var(--accent-primary)] border-[var(--border-color)] hover:bg-[var(--accent-primary)] hover:text-[var(--text-on-accent)]'
+                    }`}
+                  >
+                    <ArrowDown className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             );
           })}
-        </div>
 
-        {/* Legend Overlay at bottom-left */}
-        <div className="absolute bottom-4 left-4 z-20 glass-panel px-3.5 py-2.5 rounded-xl border border-slate-800 text-xs font-mono space-y-1.5 shadow-xl hidden sm:block">
-          <div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider mb-1">
-            Referencias del Diagrama
-          </div>
-          <div className="flex items-center gap-3 text-[11px] text-slate-300">
-            <span className="flex items-center gap-1">
-              <span className="w-3 h-0.5 bg-cyan-400"></span> Enlace Normal
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-3 h-0.5 border-t border-dashed border-cyan-400"></span> Manual
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-3 h-0.5 bg-rose-500"></span> Caído / Crítico
-            </span>
-          </div>
-          <div className="text-[10px] text-slate-500 pt-0.5">
-            Arrastra cualquier nodo para ajustar la distribución en el plano.
-          </div>
-        </div>
+          {/* Línea SVG en vivo mientras arrastrás desde la flechita inferior */}
+          {connectingFromId && connectStartScreen && connectCursor && (
+            <svg className="absolute inset-0 w-full h-full pointer-events-none z-20 text-[var(--accent-primary)]">
+              <defs>
+                <filter id="connect-glow">
+                  <feGaussianBlur stdDeviation="3" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
+              <line
+                ref={connectLineRef}
+                x1={connectStartScreen.x}
+                y1={connectStartScreen.y + 36}
+                x2={connectCursor.x}
+                y2={connectCursor.y}
+                stroke="currentColor"
+                strokeWidth={3}
+                strokeDasharray="6 4"
+                filter="url(#connect-glow)"
+              />
+              <circle
+                ref={connectDotRef}
+                cx={connectCursor.x}
+                cy={connectCursor.y}
+                r={connectTargetId ? 9 : 5}
+                fill="currentColor"
+              />
+            </svg>
+          )}
 
-        {/* Node or Link Inspector Panel (Side Drawer overlay) */}
-        <AnimatePresence>
-        {(selectedNode || selectedLink) && (
-          <motion.div
-            key="inspector"
-            variants={sidePanelVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="absolute top-4 right-4 z-20 w-80 max-h-[85vh] overflow-y-auto glass-panel-elevated p-4 rounded-xl border border-slate-700/80 shadow-2xl space-y-4"
-          >
-            {/* 1. NODE SELECTED INSPECTOR */}
-            {selectedNode && (
-              <div className="space-y-3">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-slate-900 border border-slate-700 flex items-center justify-center text-cyan-400">
-                      <DeviceIcon type={selectedNode.type} className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-xs font-bold font-mono text-slate-100 truncate max-w-[170px]">
-                        {selectedNode.label}
-                      </h3>
-                      <p className="text-[11px] text-slate-400">{selectedNode.sublabel}</p>
-                    </div>
+          {/* Tooltip Hover de Nodo */}
+          {hoveredNode && !connectingFromId && (
+            <div
+              ref={nodeTooltipRef}
+              style={{ left: 0, top: 0 }}
+              className="absolute z-30 w-64 theme-card-elevated ring-1 ring-[var(--accent-border)] p-3 shadow-2xl pointer-events-none transition-opacity duration-100"
+            >
+              <div className="flex items-center justify-between gap-2 pb-1.5 theme-divider-b">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold theme-text-primary truncate">
+                    {hoveredNode.label}
                   </div>
-                  <button
-                    onClick={() => setSelectedNodeId(null)}
-                    className="text-slate-500 hover:text-slate-300 text-xs"
-                  >
-                    ✕
-                  </button>
-                </div>
-
-                <div className="space-y-2 pt-1 border-t border-slate-800 text-xs font-mono">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Rol de Red:</span>
-                    <span className="text-cyan-400 uppercase font-bold">{selectedNode.role}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Dirección IP:</span>
-                    <span className="text-slate-200">{selectedNode.ip}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Estado Operativo:</span>
-                    <StatusBadge status={selectedNode.status} size="sm" />
-                  </div>
-                  {selectedNode.portsTotal && (
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Interfaces Activas:</span>
-                      <span className="text-slate-200">
-                        {selectedNode.portsActive} de {selectedNode.portsTotal} puertos UP
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Direct links connected to this node */}
-                <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                  <span className="text-[10px] uppercase font-mono tracking-wider text-slate-400 font-semibold">
-                    Conexiones Directas
-                  </span>
-                  <div className="space-y-1">
-                    {links
-                      .filter(
-                        (l) => l.sourceNodeId === selectedNode.id || l.targetNodeId === selectedNode.id
-                      )
-                      .map((l) => {
-                        const otherNodeId =
-                          l.sourceNodeId === selectedNode.id ? l.targetNodeId : l.sourceNodeId;
-                        const otherNode = nodes.find((n) => n.id === otherNodeId);
-                        return (
-                          <div
-                            key={l.id}
-                            onClick={() => {
-                              setSelectedLinkId(l.id);
-                              setSelectedNodeId(null);
-                            }}
-                            className="p-1.5 rounded bg-slate-950/60 border border-slate-800 hover:border-cyan-500/50 cursor-pointer flex items-center justify-between text-[11px] font-mono"
-                          >
-                            <span className="truncate text-slate-300">
-                              Hacia: {otherNode?.label || otherNodeId}
-                            </span>
-                            <span className="text-cyan-400 text-[10px]">{l.speed}</span>
-                          </div>
-                        );
-                      })}
+                  <div className="text-[10px] font-mono theme-text-muted truncate">
+                    {hoveredNode.sublabel}
                   </div>
                 </div>
-
-                {/* Button to open full technical detail */}
-                {selectedDevice && (
-                  <button
-                    onClick={() => onSelectDevice(selectedDevice)}
-                    className="w-full mt-2 py-2 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-xs hover:bg-cyan-400 transition-colors flex items-center justify-center gap-1.5 shadow-sm shadow-cyan-500/20 font-sans"
-                  >
-                    <span>Ver Detalle Técnico Completo</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </button>
-                )}
+                <StatusBadge status={hoveredNode.status} size="sm" />
               </div>
-            )}
-
-            {/* 2. LINK / CONNECTION SELECTED INSPECTOR (Section 9.2) */}
-            {selectedLink && (
-              <div className="space-y-3">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-semibold">
-                      Detalle de Conexión
-                    </span>
-                    <h3 className="text-xs font-bold font-mono text-slate-100">
-                      {selectedLink.vlan}
-                    </h3>
-                  </div>
-                  <button
-                    onClick={() => setSelectedLinkId(null)}
-                    className="text-slate-500 hover:text-slate-300 text-xs"
+              <div className="mt-2 space-y-1">
+                {hoveredNodeMetrics.map((m) => (
+                  <div
+                    key={m.key}
+                    className="flex items-center justify-between gap-2 text-[11px] font-mono"
                   >
-                    ✕
-                  </button>
-                </div>
-
-                <div className="p-3 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2 text-xs font-mono">
-                  {/* Origin device & port */}
-                  <div>
-                    <span className="text-[10px] text-slate-500 uppercase">Equipo Origen</span>
-                    <div className="text-slate-200 font-bold">
-                      {nodes.find((n) => n.id === selectedLink.sourceNodeId)?.label ||
-                        selectedLink.sourceNodeId}
-                    </div>
-                    <div className="text-cyan-400 text-[11px]">
-                      Puerto: {selectedLink.sourcePort}
-                    </div>
-                  </div>
-
-                  {/* Destination device & port */}
-                  <div className="pt-2 border-t border-slate-800">
-                    <span className="text-[10px] text-slate-500 uppercase">Equipo Destino</span>
-                    <div className="text-slate-200 font-bold">
-                      {nodes.find((n) => n.id === selectedLink.targetNodeId)?.label ||
-                        selectedLink.targetNodeId}
-                    </div>
-                    <div className="text-cyan-400 text-[11px]">
-                      Puerto: {selectedLink.targetPort}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Connection Metrics (Speed, Rx, Tx, Errors, VLAN) */}
-                <div className="space-y-2 text-xs font-mono">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Velocidad Enlace:</span>
-                    <span className="text-slate-200 font-bold">{selectedLink.speed}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Estado Enlace:</span>
-                    <StatusBadge status={selectedLink.status} size="sm" />
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Tráfico Rx / Tx:</span>
-                    <span className="text-cyan-400">
-                      {selectedLink.trafficRxMbps} / {selectedLink.trafficTxMbps} Mbps
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Errores de Trama:</span>
+                    <span className="theme-text-muted truncate">{m.label}</span>
                     <span
-                      className={
-                        selectedLink.errors > 0 ? 'text-rose-400 font-bold' : 'text-slate-400'
-                      }
-                    >
-                      {selectedLink.errors}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Tipo de Descubrimiento:</span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded ${
-                        selectedLink.isManual
-                          ? 'bg-amber-950/60 text-amber-300 border border-amber-800/40'
-                          : 'bg-slate-900 text-slate-300 border border-slate-800'
+                      className={`shrink-0 font-semibold ${
+                        m.isError ? 'text-[var(--status-crit-text)]' : 'theme-text-accent'
                       }`}
                     >
-                      {selectedLink.isManual ? 'Configurado Manual' : selectedLink.discoveryProtocol || 'LLDP'}
+                      {m.value}
                     </span>
                   </div>
+                ))}
+              </div>
+              {(!hoveredNode.hoverItems || hoveredNode.hoverItems.length === 0) && (
+                <div className="mt-2 pt-1.5 theme-divider-t text-[9px] font-mono theme-text-muted">
+                  Clic para elegir qué ítems ver aquí
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tooltip Hover de Conexión */}
+          {hoveredLink && !connectingFromId && (
+            <div
+              ref={linkTooltipRef}
+              style={{ left: 0, top: 0 }}
+              className="absolute z-30 min-w-[210px] max-w-[280px] theme-card-elevated ring-1 ring-[var(--accent-border)] px-3 py-2 shadow-2xl pointer-events-none"
+            >
+              <div className="text-[11px] font-bold theme-text-primary flex items-center gap-1.5">
+                <ArrowRightLeft className="w-3 h-3 theme-text-accent" />
+                {hoveredLink.speed} · {hoveredLink.sourcePort} → {hoveredLink.targetPort}
+              </div>
+              {(() => {
+                const ev = linkEvalMap[hoveredLink.id];
+                if (!ev) return null;
+                return (
+                  <div className="mt-1 flex items-center justify-between gap-3 text-[11px] font-mono">
+                    <span className={`truncate ${
+                      ev.visualState === 'error'
+                        ? 'text-[var(--status-crit-text)]'
+                        : 'theme-text-secondary'
+                    }`}>
+                      {ev.itemName ?? 'Tráfico del enlace'}
+                    </span>
+                    <span className={`shrink-0 font-semibold ${
+                      ev.visualState === 'error'
+                        ? 'text-[var(--status-crit-text)]'
+                        : 'theme-text-accent'
+                    }`}>
+                      {ev.displayValue}
+                    </span>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+        </div>
+
+        {/* CONTROLES FLOTANTES: zoom y encaje */}
+        <div
+          className={`absolute top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-1 rounded-xl theme-card-elevated p-1.5 shadow-lg backdrop-blur-sm opacity-50 hover:opacity-100 focus-within:opacity-100 transition-all duration-200 ${
+            hasDetailsPanel
+              ? 'right-3 sm:right-[21.5rem] max-sm:hidden'
+              : 'right-3'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => sceneRef.current?.zoomIn()}
+            className="p-1.5 rounded-[var(--radius-button)] theme-text-secondary hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--accent-primary)] transition-colors"
+            title="Acercar"
+            aria-label="Acercar"
+          >
+            <ZoomIn className="w-4 h-4" />
+          </button>
+
+          <div className="text-[9px] font-mono theme-text-muted leading-none">
+            {zoomPercent}%
+          </div>
+
+          <button
+            type="button"
+            onClick={() => sceneRef.current?.zoomOut()}
+            className="p-1.5 rounded-[var(--radius-button)] theme-text-secondary hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--accent-primary)] transition-colors"
+            title="Alejar"
+            aria-label="Alejar"
+          >
+            <ZoomOut className="w-4 h-4" />
+          </button>
+
+          <div className="w-full h-px bg-[var(--border-color)]" />
+
+          <button
+            type="button"
+            onClick={() => sceneRef.current?.resetCamera()}
+            className="p-1.5 rounded-[var(--radius-button)] theme-text-secondary hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--accent-primary)] transition-colors"
+            title="Ajustar a pantalla"
+            aria-label="Ajustar a pantalla"
+          >
+            <Maximize2 className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* PANEL IZQUIERDO: MODO CONFIGURACIÓN */}
+        {isConfigMode && (
+          <aside className="absolute top-3 left-3 bottom-3 z-30 w-80 max-w-[calc(100vw-24px)] theme-card-elevated flex flex-col overflow-hidden">
+            <div className="p-3.5 theme-divider-b flex items-center justify-between">
+              <div>
+                <div className="text-xs font-bold theme-text-accent flex items-center gap-1.5">
+                  <Sliders className="w-3.5 h-3.5" />
+                  Modo Configuración 2.5D
+                </div>
+                <p className="text-[10px] theme-text-muted mt-0.5 leading-snug">
+                  Arrastrá nodos para moverlos. Arrastrá la flecha de abajo hacia otro nodo para conectarlos.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsConfigMode(false)}
+                className="p-1 rounded-[var(--radius-button)] theme-text-muted hover:text-[var(--text-primary)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Acciones: Ordenar / Guardar / Reset — con modales de confirmación */}
+            <div className="p-2.5 theme-divider-b grid grid-cols-3 gap-1.5">
+              <button
+                onClick={handleAutoLayout}
+                className="theme-btn px-2 py-1.5 text-[11px] font-medium flex items-center justify-center gap-1"
+                title="Reorganizar jerarquía"
+              >
+                <Sparkles className="w-3 h-3 theme-text-accent" />
+                Ordenar
+              </button>
+              <button
+                onClick={() => void handleSaveExplicit()}
+                className="theme-pill-accent px-2 py-1.5 text-[11px] font-semibold flex items-center justify-center gap-1"
+              >
+                <Save className="w-3 h-3" />
+                Guardar
+              </button>
+              <button
+                onClick={handleRequestReset}
+                className="theme-btn px-2 py-1.5 text-[11px] flex items-center justify-center gap-1 hover:text-[var(--status-crit-text)] hover:border-[var(--status-crit-border)]"
+                title="Restablecer topología automática"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset
+              </button>
+            </div>
+
+            {/* Tabs Agregar Nodos */}
+            <div className="px-3 pt-2.5 flex gap-1.5">
+              <button
+                onClick={() => setConfigTab('hosts')}
+                className={`flex-1 py-1.5 rounded-[var(--radius-button)] text-[11px] font-semibold border transition-colors ${
+                  configTab === 'hosts'
+                    ? 'theme-pill-accent theme-text-primary'
+                    : 'theme-btn'
+                }`}
+              >
+                Equipos Zabbix ({allSiteDevices.length})
+              </button>
+              <button
+                onClick={() => setConfigTab('presets')}
+                className={`flex-1 py-1.5 rounded-[var(--radius-button)] text-[11px] font-semibold border transition-colors ${
+                  configTab === 'presets'
+                    ? 'theme-pill-accent theme-text-primary'
+                    : 'theme-btn'
+                }`}
+              >
+                Nodos Lógicos
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {configTab === 'hosts' ? (
+                <>
+                  <input
+                    type="text"
+                    value={hostSearch}
+                    onChange={(e) => setHostSearch(e.target.value)}
+                    placeholder="Buscar equipo por nombre o IP..."
+                    className="theme-input w-full px-2.5 py-1.5 text-xs"
+                  />
+                  {filteredSiteDevices.length === 0 ? (
+                    <div className="text-xs theme-text-muted text-center py-6 font-mono">
+                      Sin equipos que coincidan.
+                    </div>
+                  ) : (
+                    filteredSiteDevices.map((d) => {
+                      const added = alreadyAddedDeviceIds.has(d.id);
+                      return (
+                        <button
+                          key={d.id}
+                          onClick={() => handleAddDeviceNode(d)}
+                          disabled={added}
+                          className={`w-full px-2.5 py-2 rounded-[var(--radius-button)] border text-left transition-all ${
+                            added
+                              ? 'opacity-40 cursor-not-allowed theme-btn'
+                              : 'theme-btn hover:border-[var(--accent-primary)]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <DeviceIcon type={d.type} className="w-4 h-4 theme-text-accent shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11px] font-semibold theme-text-primary truncate">
+                                {d.name}
+                              </div>
+                              <div className="text-[9px] font-mono theme-text-muted truncate">
+                                {d.ip} · {d.type}
+                              </div>
+                            </div>
+                            {added ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 theme-text-accent shrink-0" />
+                            ) : (
+                              <Plus className="w-3.5 h-3.5 theme-text-accent shrink-0" />
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      value={customLabel}
+                      onChange={(e) => setCustomLabel(e.target.value)}
+                      placeholder="Nombre (opcional)"
+                      className="theme-input px-2 py-1 text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      value={customIp}
+                      onChange={(e) => setCustomIp(e.target.value)}
+                      placeholder="IP (opcional)"
+                      className="theme-input px-2 py-1 text-[11px] font-mono"
+                    />
+                  </div>
+                  {LOGICAL_NODE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      onClick={() => handleAddPresetNode(preset)}
+                      className="w-full px-2.5 py-2 rounded-[var(--radius-button)] border theme-btn text-left hover:border-[var(--accent-primary)] transition-all"
+                    >
+                      <div className="flex items-center gap-2">
+                        <DeviceIcon type={preset.type} className="w-4 h-4 theme-text-accent shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold theme-text-primary truncate">
+                            {preset.label}
+                          </div>
+                          <div className="text-[9px] font-mono theme-text-muted truncate">
+                            {preset.sublabel} · {preset.ip}
+                          </div>
+                        </div>
+                        <Plus className="w-3.5 h-3.5 theme-text-accent ml-auto shrink-0" />
+                      </div>
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* PANEL DERECHO: DETALLES DEL NODO / CONEXIÓN + SELECTOR DE ÍTEMS */}
+        {(selectedNode || selectedLink) && (
+          <aside className="absolute top-3 right-3 bottom-3 z-30 w-80 max-w-[calc(100vw-24px)] theme-card-elevated flex flex-col overflow-hidden">
+            {selectedNode && (
+              <>
+                <div className="p-3.5 theme-divider-b flex items-center justify-between">
+                  <span className="text-xs font-bold theme-text-primary">Detalles del Nodo</span>
+                  <button
+                    onClick={() => setSelectedNodeId(null)}
+                    className="p-1 rounded-[var(--radius-button)] theme-text-muted hover:text-[var(--text-primary)]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
 
-                {/* Delete Link Action (if admin) */}
-                {currentProfile === 'admin' && (
-                  <button
-                    onClick={() => handleDeleteLink(selectedLink.id)}
-                    className="w-full py-1.5 rounded bg-rose-950/40 text-rose-300 hover:bg-rose-900/60 border border-rose-800/50 text-xs transition-colors flex items-center justify-center gap-1.5"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Desconectar Enlace</span>
-                  </button>
-                )}
-              </div>
+                <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+                  {/* Cabecera del nodo */}
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-[var(--radius-card)] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center theme-text-accent shrink-0">
+                      <DeviceIcon type={selectedNode.type} className="w-6 h-6" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm font-bold theme-text-primary truncate">
+                        {selectedNode.label}
+                      </h3>
+                      <div className="flex items-center gap-2 mt-0.5">
+                        <StatusBadge status={selectedNode.status} size="sm" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Metadata técnica */}
+                  <div className="theme-surface-subtle p-2.5 space-y-1.5 text-xs font-mono">
+                    <div className="flex justify-between gap-2">
+                      <span className="theme-text-muted">IP:</span>
+                      <span className="theme-text-primary">{selectedNode.ip}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="theme-text-muted">Modelo:</span>
+                      <span className="theme-text-secondary truncate max-w-[165px]">
+                        {selectedNode.modelName || selectedNode.sublabel}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="theme-text-muted">Uptime:</span>
+                      <span className="theme-text-secondary">
+                        {selectedNode.uptimeText ||
+                          (selectedDevice?.telemetry.uptimeDays !== undefined
+                            ? `${selectedDevice.telemetry.uptimeDays}d`
+                            : 'N/D')}
+                      </span>
+                    </div>
+                    {selectedNode.portsTotal && (
+                      <div className="flex justify-between gap-2">
+                        <span className="theme-text-muted">Puertos:</span>
+                        <span className="theme-text-accent">
+                          {selectedNode.portsActive ?? 0}/{selectedNode.portsTotal} UP
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Mini gráfico de área en vivo */}
+                  <div className="theme-surface-subtle p-2.5">
+                    <div className="text-[10px] font-mono theme-text-muted mb-1.5 flex items-center justify-between">
+                      <span>Actividad / Métrica</span>
+                      <span className="theme-text-accent">Última hora</span>
+                    </div>
+                    <div className="h-24 w-full text-[var(--accent-primary)]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={trafficHistoryPoints}>
+                          <XAxis dataKey="time" hide />
+                          <YAxis hide />
+                          <RechartsTooltip
+                            contentStyle={{
+                              backgroundColor: 'var(--bg-surface-elevated)',
+                              borderColor: 'var(--border-color)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11px',
+                            }}
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="value"
+                            stroke="currentColor"
+                            strokeWidth={2}
+                            fill="currentColor"
+                            fillOpacity={0.35}
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  {/* Ítems configurados para Hover */}
+                  <div className="theme-surface-subtle p-2.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono uppercase tracking-wider theme-text-secondary font-semibold">
+                        Ítems en Hover ({selectedNode.hoverItems?.length ?? 0})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowNodeItemPicker((v) => !v)}
+                        className="text-[11px] font-semibold theme-text-accent hover:text-[var(--accent-primary)]"
+                      >
+                        {showNodeItemPicker ? 'Ocultar selector' : 'Elegir ítems'}
+                      </button>
+                    </div>
+
+                    {!showNodeItemPicker && (selectedNode.hoverItems?.length ?? 0) > 0 && (
+                      <div className="space-y-1">
+                        {selectedNode.hoverItems!.map((hi) => {
+                          const live = liveItemsMap[hi.itemid];
+                          const fmt = live
+                            ? formatZabbixReadingValue(live.value, live.units || hi.units || '')
+                            : { formatted: '…', isError: false };
+                          return (
+                            <div
+                              key={hi.itemid}
+                              className="flex items-center justify-between text-[11px] font-mono theme-surface-subtle px-2 py-1 rounded-[var(--radius-button)]"
+                            >
+                              <span className="theme-text-secondary truncate">{hi.name}</span>
+                              <span className="theme-text-accent shrink-0 ml-2">{fmt.formatted}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {(showNodeItemPicker || isConfigMode) && (
+                      <div className="pt-1 theme-divider-t">
+                        <NodeHoverItemPicker
+                          hostId={selectedNode.deviceId}
+                          siteDevices={allSiteDevices}
+                          selectedItems={selectedNode.hoverItems ?? []}
+                          onChange={(nextItems) =>
+                            handleUpdateNodeHoverItems(selectedNode.id, nextItems)
+                          }
+                          onSeedLiveItems={seedLiveItems}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sprite 2.5D manual */}
+                  <div className="theme-surface-subtle p-2.5 space-y-1">
+                    <div className="text-[10px] font-mono uppercase tracking-wider theme-text-secondary font-semibold">
+                      Sprite 2.5D
+                    </div>
+                    <select
+                      value={selectedNode.spriteKey ?? ''}
+                      onChange={(e) =>
+                        handleUpdateNodeMeta(selectedNode.id, {
+                          spriteKey: e.target.value || undefined,
+                        })
+                      }
+                      className="theme-input w-full px-2 py-1 text-xs"
+                    >
+                      <option value="">
+                        Automático ({resolveNodeSprite(selectedNode).label})
+                      </option>
+                      {TOPOLOGY_SPRITE_GROUPS.map((group) => (
+                        <optgroup key={group.category} label={group.label}>
+                          {group.items.map((sprite) => (
+                            <option key={sprite.key} value={sprite.key}>
+                              {sprite.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Edición rápida en Modo Configuración */}
+                  {isConfigMode && (
+                    <div className="theme-surface-subtle p-2.5 space-y-2 ring-1 ring-[var(--accent-border)]">
+                      <div className="text-[10px] font-mono uppercase theme-text-accent font-semibold">
+                        Editar Nodo
+                      </div>
+                      <input
+                        type="text"
+                        value={selectedNode.label}
+                        onChange={(e) =>
+                          handleUpdateNodeMeta(selectedNode.id, { label: e.target.value })
+                        }
+                        className="theme-input w-full px-2 py-1 text-xs"
+                        placeholder="Nombre del nodo"
+                      />
+                      <input
+                        type="text"
+                        value={selectedNode.ip}
+                        onChange={(e) =>
+                          handleUpdateNodeMeta(selectedNode.id, { ip: e.target.value })
+                        }
+                        className="theme-input w-full px-2 py-1 text-xs font-mono"
+                        placeholder="IP"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteNode(selectedNode.id)}
+                        className="w-full py-1.5 rounded-[var(--radius-button)] bg-[var(--status-crit-bg)] border border-[var(--status-crit-border)] text-[var(--status-crit-text)] hover:brightness-110 text-xs font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Eliminar Nodo
+                      </button>
+                    </div>
+                  )}
+
+                  {selectedDevice && (
+                    <button
+                      onClick={() => onSelectDevice(selectedDevice)}
+                      className="w-full py-2 theme-btn-accent font-bold text-xs flex items-center justify-center gap-1.5"
+                    >
+                      <span>Ver Detalle Técnico Completo</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </>
             )}
-          </motion.div>
+
+            {selectedLink && (
+              <>
+                <div className="p-3.5 theme-divider-b flex items-center justify-between">
+                  <span className="text-xs font-bold theme-text-primary flex items-center gap-1.5">
+                    <LinkIcon className="w-3.5 h-3.5 theme-text-accent" />
+                    Detalles de Conexión
+                  </span>
+                  <button
+                    onClick={() => setSelectedLinkId(null)}
+                    className="p-1 rounded-[var(--radius-button)] theme-text-muted hover:text-[var(--text-primary)]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+                  <div className="theme-surface-subtle p-2.5 space-y-1.5 text-xs font-mono">
+                    <div className="flex justify-between gap-2">
+                      <span className="theme-text-muted">Velocidad:</span>
+                      <span className="theme-text-primary">{selectedLink.speed}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="theme-text-muted">VLAN:</span>
+                      <span className="theme-text-primary">{selectedLink.vlan}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="theme-text-muted">Descubrimiento:</span>
+                      <span className="theme-text-primary">{selectedLink.discoveryProtocol}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="theme-text-muted">Estado visual:</span>
+                      <span
+                        className={`font-semibold ${
+                          linkEvalMap[selectedLink.id]?.visualState === 'error'
+                            ? 'text-[var(--status-crit-text)]'
+                            : 'theme-text-accent'
+                        }`}
+                      >
+                        {linkEvalMap[selectedLink.id]?.displayValue ?? 'N/D'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Ítem de tráfico para el enlace */}
+                  <div className="theme-surface-subtle p-2.5 space-y-2">
+                    <div className="text-[10px] font-mono uppercase tracking-wider theme-text-secondary font-semibold">
+                      Ítem de Tráfico
+                    </div>
+                    <LinkMetricItemPicker
+                      sourceDeviceId={nodes.find((n) => n.id === selectedLink.sourceNodeId)?.deviceId}
+                      targetDeviceId={nodes.find((n) => n.id === selectedLink.targetNodeId)?.deviceId}
+                      siteDevices={allSiteDevices}
+                      binding={selectedLink.metricBinding}
+                      onSelectBinding={(binding) => {
+                        const nextLinks = links.map((l) =>
+                          l.id === selectedLink.id ? { ...l, metricBinding: binding } : l
+                        );
+                        setLinks(nextLinks);
+                        persistTopology(nodes, nextLinks, true);
+                        showToast(
+                          binding
+                            ? 'Ítem de tráfico asignado al enlace.'
+                            : 'Ítem de tráfico quitado del enlace.'
+                        );
+                      }}
+                      onSeedLiveItems={seedLiveItems}
+                    />
+                  </div>
+
+                  {isConfigMode && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteLink(selectedLink.id)}
+                      className="w-full py-1.5 rounded-[var(--radius-button)] bg-[var(--status-crit-bg)] border border-[var(--status-crit-border)] text-[var(--status-crit-text)] hover:brightness-110 text-xs font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Eliminar Conexión
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </aside>
         )}
-        </AnimatePresence>
       </div>
 
-      {/* MODAL: Crear Enlace Manual (Section 9.4) */}
-      <AnimatePresence>
-      {isConnectModalOpen && (
-        <motion.div
-          key="isConnectModalOpen"
-          variants={fadeVariants}
-          initial="initial"
-          animate="animate"
-          exit="exit"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
-        >
-          <motion.div variants={popVariants} className="w-full max-w-lg glass-panel-elevated p-6 rounded-2xl border border-slate-700 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <LinkIcon className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-sm font-bold text-slate-100 font-mono">
-                  Crear Conexión Manual de Topología
-                </h3>
-              </div>
-              <button
-                onClick={() => setIsConnectModalOpen(false)}
-                className="text-slate-500 hover:text-slate-300 text-xs"
-              >
-                ✕
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Define una interconexión física o lógica entre dos switches o dispositivos. Esta acción actualiza exclusivamente el diagrama visual sin alterar la configuración de red física.
-            </p>
-
-            <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-              {/* Source Device & Port */}
-              <div className="space-y-1.5">
-                <label className="text-slate-300">Equipo Origen</label>
-                <select
-                  value={newLinkSourceNodeId}
-                  onChange={(e) => setNewLinkSourceNodeId(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200"
-                >
-                  <option value="">Seleccionar equipo...</option>
-                  {nodes.map((n) => (
-                    <option key={n.id} value={n.id}>
-                      {n.label} ({n.role})
-                    </option>
-                  ))}
-                </select>
-
-                <label className="text-slate-400 text-[11px] block mt-2">Puerto Origen</label>
-                <input
-                  type="text"
-                  value={newLinkSourcePort}
-                  onChange={(e) => setNewLinkSourcePort(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200"
-                  placeholder="ej: TenGigE1/0/1"
-                />
-              </div>
-
-              {/* Target Device & Port */}
-              <div className="space-y-1.5">
-                <label className="text-slate-300">Equipo Destino</label>
-                <select
-                  value={newLinkTargetNodeId}
-                  onChange={(e) => setNewLinkTargetNodeId(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200"
-                >
-                  <option value="">Seleccionar equipo...</option>
-                  {nodes.map((n) => (
-                    <option key={n.id} value={n.id}>
-                      {n.label} ({n.role})
-                    </option>
-                  ))}
-                </select>
-
-                <label className="text-slate-400 text-[11px] block mt-2">Puerto Destino</label>
-                <input
-                  type="text"
-                  value={newLinkTargetPort}
-                  onChange={(e) => setNewLinkTargetPort(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200"
-                  placeholder="ej: Port 24"
-                />
-              </div>
-            </div>
-
-            {/* Link Speed & VLAN */}
-            <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-              <div className="space-y-1">
-                <label className="text-slate-300">Velocidad del Enlace</label>
-                <select
-                  value={newLinkSpeed}
-                  onChange={(e) => setNewLinkSpeed(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200"
-                >
-                  <option value="10 Gbps SFP+">10 Gbps SFP+</option>
-                  <option value="1 Gbps">1 Gbps Gigabit</option>
-                  <option value="100 Mbps">100 Mbps FastEthernet</option>
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-slate-300">Etiqueta VLAN</label>
-                <input
-                  type="text"
-                  value={newLinkVlan}
-                  onChange={(e) => setNewLinkVlan(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200"
-                  placeholder="ej: VLAN 10 Corp"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
-              <button
-                onClick={() => setIsConnectModalOpen(false)}
-                className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 text-xs"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleCreateManualLink}
-                disabled={!newLinkSourceNodeId || !newLinkTargetNodeId}
-                className="px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-xs hover:bg-cyan-400 disabled:opacity-50 transition-colors"
-              >
-                Conectar Enlace
-              </button>
-            </div>
-          </motion.div>
-        </motion.div>
+      {/* Toast */}
+      {toastMessage && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full theme-card-elevated ring-1 ring-[var(--accent-border)] text-xs font-medium theme-text-accent shadow-2xl">
+          {toastMessage}
+        </div>
       )}
-      </AnimatePresence>
 
-      {/* MODAL: Agregar Nodo a Topología */}
-      <AnimatePresence>
-      {isAddNodeModalOpen && (
-        <motion.div
-          key="isAddNodeModalOpen"
-          variants={fadeVariants}
-          initial="initial"
-          animate="animate"
-          exit="exit"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
-        >
-          <motion.div variants={popVariants} className="w-full max-w-md glass-panel-elevated p-6 rounded-2xl border border-slate-700 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <Plus className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-sm font-bold text-slate-100 font-mono">
-                  Agregar Dispositivo al Diagrama
-                </h3>
-              </div>
-              <button
-                onClick={() => setIsAddNodeModalOpen(false)}
-                className="text-slate-500 hover:text-slate-300 text-xs"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-2 text-xs font-mono">
-              <label className="text-slate-300">Seleccionar dispositivo de {site.name}:</label>
-              <select
-                value={selectedDeviceToAdd}
-                onChange={(e) => setSelectedDeviceToAdd(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-slate-200"
-              >
-                <option value="">Seleccionar equipo...</option>
-                {allSiteDevices.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} ({d.model}) - {d.ip}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
-              <button
-                onClick={() => setIsAddNodeModalOpen(false)}
-                className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 text-xs"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleAddNodeToDiagram}
-                disabled={!selectedDeviceToAdd}
-                className="px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-xs hover:bg-cyan-400 disabled:opacity-50 transition-colors"
-              >
-                Agregar al Diagrama
-              </button>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-      </AnimatePresence>
-
-      {/* Floating Toast Notification */}
-      <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50">
-        <AnimatePresence>
-          {toastMessage && (
-            <motion.div
-              key="toast"
-              initial={{ opacity: 0, y: -12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
-              className="glass-panel-elevated px-4 py-2 rounded-xl border border-cyan-500/50 text-cyan-300 text-xs font-mono flex items-center gap-2 shadow-2xl whitespace-nowrap"
-            >
-              <Info className="w-4 h-4 text-cyan-400" />
-              <span>{toastMessage}</span>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+      {/* FASE 1: Modales de confirmación (Ordenar amarillo / Reset rojo + sonido) */}
+      <TopologyConfirmModals
+        isOrderingOpen={isOrderingOpen}
+        onConfirmOrder={handleConfirmOrder}
+        onCancelOrder={handleCancelOrder}
+        isResettingOpen={isResettingOpen}
+        onConfirmReset={() => void handleConfirmReset()}
+        onCancelReset={handleCancelReset}
+      />
     </div>
   );
 };

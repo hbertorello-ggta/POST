@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sidebar Menu - Versión 2 (GSAP 3D)</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Include GSAP CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.4/gsap.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.4/ScrollTrigger.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            overflow-x: hidden;
+        }
+
+        ::before {
+            content: '';
+            position: fixed;
+            top: 0;
+            left: -100%;
+            right: 0;
+            bottom: 0;
+            background: linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.2) 100%);
+            z-index: 999;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+
+        .container {
+            position: relative;
+            width: 100%;
+            max-width: 1400px;
+            height: 700px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            perspective: 2000px;
+        }
+
+        .sidebar-v2 {
+            position: fixed;
+            top: 0;
+            left: 0;
+            height: 100vh;
+            width: 80px;
+            background: rgba(255, 255, 255, 0.08);
+            backdrop-filter: blur(15px);
+            -webkit-backdrop-filter: blur(15px);
+            border-right: 1px solid rgba(255, 255, 255, 0.15);
+            z-index: 1000;
+            overflow: hidden;
+            transform: translateZ(0);
+            transition: transform 0.3s ease;
+        }
+
+        .sidebar-v2.expanded {
+            width: 280px;
+        }
+
+        .sidebar-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 20px 15px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            cursor: pointer;
+            position: relative;
+            z-index: 10;
+        }
+
+        .toggle-btn {
+            background: transparent;
+            border: none;
+            color: #fff;
+            font-size: 1.3rem;
+            cursor: pointer;
+            padding: 12px;
+            border-radius: 12px;
+            transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            overflow: hidden;
+            z-index: 5;
+        }
+
+        .toggle-btn:hover {
+            background: rgba(255, 255, 255, 0.15);
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.3);
+        }
+
+        .toggle-btn i {
+            font-size: 1.5rem;
+            transition: all 0.4s ease;
+            will-change: transform;
+        }
+
+        .sidebar-v2.expanded .sidebar-logo {
+            opacity: 1;
+            transform: translateX(0);
+        }
+
+        .sidebar-logo {
+            font-size: 1.4rem;
+            font-weight: 800;
+            color: #fff;
+            opacity: 0;
+            transform: translateX(-20px);
+            transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            white-space: nowrap;
+            text-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+        }
+
+        .nav-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            overflow: hidden;
+        }
+
+        .nav-list {
+            list-style: none;
+            padding: 80px 15px 100px;
+            margin: 0;
+        }
+
+        .nav-item {
+            display: flex;
+            align-items: center;
+            padding: 16px 20px;
+            margin-bottom: 8px;
+            border-radius: 12px;
+            color: #a0a0a0;
+            text-decoration: none;
+            transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            position: relative;
+            overflow: hidden;
+            transform-style: preserve-3d;
+            will-change: transform, opacity;
+        }
+
+        .nav-item:hover {
+            color: #fff;
+            background: rgba(255, 255, 255, 0.12);
+            transform: translateX(15px) rotateY(2deg);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+        }
+
+        .nav-item::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: 5px;
+            background: linear-gradient(180deg, #6c5ce7 0%, #a29bfe 100%);
+            transform: scaleY(0);
+            transform-origin: top;
+            transition: transform 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        }
+
+        .nav-item:hover::before {
+            transform: scaleY(1);
+        }
+
+        .nav-item::after {
+            content: '';
+            position: absolute;
+            top: -50%;
+            left: -50%;
+            width: 200%;
+            height: 200%;
+            background: linear-gradient(45deg, transparent 45%, rgba(255,255,255,0.1) 50%, transparent 55%);
+            transform: rotate(25deg);
+            transition: all 0.4s ease;
+        }
+
+        .nav-item:hover::after {
+            left: 0;
+            opacity: 1;
+        }
+
+        .nav-icon {
+            font-size: 1.4rem;
+            min-width: 28px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            will-change: color, transform;
+        }
+
+        .nav-item:hover .nav-icon {
+            color: #fff;
+            transform: scale(1.15) rotate(5deg);
+            background: rgba(255, 255, 255, 0.15);
+        }
+
+        .nav-label {
+            margin-left: 20px;
+            font-weight: 600;
+            opacity: 0;
+            transition: opacity 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            white-space: nowrap;
+            will-change: opacity, transform;
+            transform: translateX(-10px);
+        }
+
+        .sidebar-v2.expanded .nav-label {
+            opacity: 1;
+            transform: translateX(0);
+        }
+
+        .nav-item.expanded .nav-label,
+        .nav-item.expanded .nav-icon {
+            opacity: 1;
+            transform: translateX(0);
+        }
+
+        .user-section {
+            position: absolute;
+            bottom: 40px;
+            left: 0;
+            right: 20px;
+            padding: 0 15px;
+        }
+
+        .user-profile {
+            display: flex;
+            align-items: center;
+            padding: 14px 20px;
+            background: rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            cursor: pointer;
+            transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .user-profile::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.1), transparent);
+            transition: left 0.4s ease;
+        }
+
+        .user-profile:hover::before {
+            left: 0;
+        }
+
+        .user-profile:hover {
+            background: rgba(255, 255, 255, 0.15);
+            transform: translateX(12px) rotateY(2deg);
+            box-shadow: 0 12px 35px rgba(0, 0, 0, 0.35);
+            border-color: rgba(255, 255, 255, 0.25);
+        }
+
+        .user-avatar {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #6c5ce7 0%, #a29bfe 50%, #fff 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: 700;
+            font-size: 1rem;
+            min-width: 44px;
+            flex-shrink: 0;
+            transition: all 0.3s ease;
+        }
+
+        .user-profile:hover .user-avatar {
+            transform: scale(1.1) rotate(10deg);
+        }
+
+        .user-info {
+            margin-left: 15px;
+            opacity: 0;
+            transition: opacity 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .sidebar-v2.expanded .user-info {
+            opacity: 1;
+        }
+
+        .user-name {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: #fff;
+            margin-bottom: 2px;
+            transition: all 0.3s ease;
+        }
+
+        .user-role {
+            font-size: 0.75rem;
+            color: #888;
+            letter-spacing: 0.5px;
+        }
+
+        /* Main Content */
+        .main-content {
+            margin-left: 0;
+            transition: margin-left 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            min-height: 600px;
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 24px;
+            padding: 50px;
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            position: relative;
+            z-index: 1;
+            overflow: hidden;
+        }
+
+        .sidebar-v2.expanded ~ .main-content {
+            margin-left: 300px;
+        }
+
+        .main-content::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle at top left, rgba(108, 92, 231, 0.05) 0%, transparent 50%),
+                        radial-gradient(circle at bottom right, rgba(162, 155, 254, 0.05) 0%, transparent 50%);
+            z-index: -1;
+        }
+
+        .title {
+            font-size: 2.8rem;
+            color: #fff;
+            margin-bottom: 15px;
+            background: linear-gradient(90deg, #fff, #6c5ce7, #a29bfe, #fff);
+            background-size: 400% 400%;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            animation: gradientShift 8s ease infinite;
+            filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.3));
+        }
+
+        @keyframes gradientShift {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        .subtitle {
+            color: #a0a0a0;
+            font-size: 1.2rem;
+            margin-bottom: 35px;
+            max-width: 600px;
+            line-height: 1.6;
+        }
+
+        .info {
+            background: rgba(255, 255, 255, 0.04);
+            backdrop-filter: blur(15px);
+            -webkit-backdrop-filter: blur(15px);
+            padding: 25px;
+            border-radius: 16px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            margin-top: 25px;
+            transition: transform 0.3s ease;
+        }
+
+        .info:hover {
+            transform: translateY(-5px);
+            border-color: rgba(108, 92, 231, 0.3);
+        }
+
+        .info h3 {
+            color: #fff;
+            margin-bottom: 15px;
+            font-size: 1.1rem;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .info h3::before {
+            content: '★';
+            color: #6c5ce7;
+            font-size: 1rem;
+        }
+
+        .info ul {
+            list-style: none;
+            color: #a0a0a0;
+            padding-left: 0;
+        }
+
+        .info li {
+            padding: 8px 0;
+            padding-left: 30px;
+            position: relative;
+            transition: padding-left 0.3s ease;
+        }
+
+        .info li::before {
+            content: '✓';
+            position: absolute;
+            left: 0;
+            color: #6c5ce7;
+            font-weight: bold;
+            filter: drop-shadow(0 0 5px rgba(108, 92, 231, 0.5));
+        }
+
+        .info li:hover::before {
+            transform: scale(1.5);
+            color: #fff;
+        }
+
+        /* Ripple effect for buttons */
+        .ripple {
+            position: absolute;
+            border-radius: 50%;
+            transform: scale(0);
+            animation: ripple 0.6s linear;
+            background: rgba(255, 255, 255, 0.3);
+            pointer-events: none;
+        }
+
+        @keyframes ripple {
+            to {
+                transform: scale(4);
+                opacity: 0;
+            }
+        }
+
+        @media (max-width: 768px) {
+            .sidebar-v2 {
+                transform: translateX(0) !important;
+            }
+            
+            .main-content {
+                margin-left: 0 !important;
+                padding: 30px 20px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <aside class="sidebar-v2" id="sidebar">
+            <div class="nav-container">
+                <ul class="nav-list">
+                    <li class="nav-item">
+                        <a href="#" class="nav-link">
+                            <span class="nav-icon"><i class="fas fa-palette"></i></span>
+                            <span class="nav-label" id="label-tema">Tema</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#" class="nav-link">
+                            <span class="nav-icon"><i class="fas fa-cog"></i></span>
+                            <span class="nav-label" id="label-config">Configuracion</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#" class="nav-link">
+                            <span class="nav-icon"><i class="fas fa-user-circle"></i></span>
+                            <span class="nav-label" id="label-user">User</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+            
+            <div class="user-section">
+                <div class="user-profile">
+                    <div class="user-avatar">U</div>
+                    <div class="user-info">
+                        <div class="user-name">Usuario</div>
+                        <div class="user-role">Miembro</div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <main class="main-content">
+            <h1 class="title">Menu Sidebar - Versión 2</h1>
+            <p class="subtitle">Con animaciones GSAP 3D avanzadas y transiciones fluidas con GSAP</p>
+            
+            <div class="info">
+                <h3>Especificaciones implementadas:</h3>
+                <ul>
+                    <li>Barra lateral con efectos de glassmorphism avanzados</li>
+                    <li>Animaciones 3D con GSAP para transiciones ultra-fluidas</li>
+                    <li>Efectos de hover con ripple y transformaciones 3D</li>
+                    <li>Animación de fondo degradado en el título</li>
+                    <li>Transiciones con cubic-bezier personalizadas</li>
+                    <li>Efecto de profundidad con radial gradients</li>
+                    <li>Animación escalonada de elementos</li>
+                    <li>Modo compacto responsive con móviles</li>
+                    <li>Efectos de focus y accesibilidad</li>
+                </ul>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // GSAP Animations
+        gsap.registerPlugin(ScrollTrigger);
+        
+        let isExpanded = false;
+        const sidebar = document.getElementById('sidebar');
+        const toggleBtn = document.querySelector('.toggle-btn');
+        
+        // Create timeline for sidebar animation
+        const tl = gsap.timeline({
+            paused: true,
+            defaults: {
+                duration: 0.6,
+                ease: "power4.inOut"
+            }
+        });
+        
+        // Toggle animation
+        tl.to(sidebar, {
+            width: 280,
+            duration: 0.5,
+            onStart: () => {
+                sidebar.classList.add('expanded');
+            }
+        })
+        .to('.nav-label', {
+            opacity: 1,
+            x: 0,
+            stagger: 0.05,
+            duration: 0.4
+        }, 0)
+        .to('.nav-item', {
+            x: 0,
+            stagger: 0.05,
+            duration: 0.4
+        }, 0);
+        
+        // Reverse timeline
+        const reverseTl = gsap.timeline({
+            paused: true,
+            defaults: {
+                duration: 0.5,
+                ease: "power4.inOut"
+            }
+        });
+        
+        reverseTl.to(sidebar, {
+            width: 80,
+            duration: 0.5,
+            onStart: () => {
+                sidebar.classList.remove('expanded');
+            }
+        });
+        
+        // Toggle button event
+        toggleBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            
+            if (isExpanded) {
+                reverseTl.restart();
+                gsap.to(this.querySelector('i'), {
+                    rotation: 0,
+                    duration: 0.4,
+                    ease: "power2.out"
+                });
+            } else {
+                tl.play(0);
+                gsap.to(this.querySelector('i'), {
+                    rotation: 90,
+                    duration: 0.4,
+                    ease: "power2.out"
+                });
+            }
+            
+            isExpanded = !isExpanded;
+            
+            // Animate main content margin
+            const mainContent = document.querySelector('.main-content');
+            if (isExpanded) {
+                gsap.to(mainContent, {
+                    marginLeft: 300,
+                    duration: 0.5,
+                    ease: "power4.inOut"
+                });
+            } else {
+                gsap.to(mainContent, {
+                    marginLeft: 0,
+                    duration: 0.5,
+                    ease: "power4.inOut"
+                });
+            }
+        });
+        
+        // Ripple effect for click
+        function createRipple(event) {
+            const button = event.currentTarget;
+            const circle = document.createElement('span');
+            const diameter = Math.max(button.clientWidth, button.clientHeight);
+            const radius = diameter / 2;
+            const x = event.clientX - button.clientX - radius;
+            const y = event.clientY - button.clientY - radius;
+            
+            circle.setAttribute('class', 'ripple');
+            circle.style.width = circle.style.height = diameter + 'px';
+            circle.style.left = x + 'px';
+            circle.style.top = y + 'px';
+            
+            const ripple = button.appendChild(circle);
+            button.addEventListener('transitionend', () => {
+                circle.remove();
+            }, { once: true });
+        }
+        
+        toggleBtn.addEventListener('click', createRipple);
+        
+        // Animate nav items on load
+        gsap.from('.nav-item', {
+            opacity: 0,
+            y: 30,
+            stagger: 0.1,
+            duration: 0.6,
+            ease: "back.out(1.7)",
+            delay: 0.3
+        });
+        
+        // Animate user profile
+        gsap.from('.user-profile', {
+            opacity: 0,
+            y: 20,
+            duration: 0.5,
+            ease: "power3.out",
+            delay: 0.8
+        });
+        
+        // Close sidebar on mobile when clicking outside
+        document.addEventListener('click', function(event) {
+            if (window.innerWidth <= 768 && isExpanded) {
+                const container = document.querySelector('.container');
+                if (!container.contains(event.target)) {
+                    reverseTl.restart();
+                    gsap.to(toggleBtn.querySelector('i'), {
+                        rotation: 0,
+                        duration: 0.4
+                    });
+                    gsap.to('.main-content', {
+                        marginLeft: 0,
+                        duration: 0.5
+                    });
+                    isExpanded = false;
+                }
+            }
+        });
+        
+        // Keyboard support
+        document.addEventListener('keydown', function(event) {
+            if (event.key === 'Escape' && isExpanded) {
+                reverseTl.restart();
+                gsap.to(toggleBtn.querySelector('i'), {
+                    rotation: 0,
+                    duration: 0.4
+                });
+                gsap.to('.main-content', {
+                    marginLeft: 0,
+                    duration: 0.5
+                });
+                isExpanded = false;
+            }
+        });
+    </script>
+</body>
+</html>

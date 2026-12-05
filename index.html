@@ -1,29 +1,54 @@
 <!DOCTYPE html>
-<html lang="es" class="dark">
+<html lang="es" class="dark" data-theme="midnight-noc">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0b0f17" />
+    <meta name="theme-color" content="#0b1120" />
     <meta name="description" content="POST (Portal de Soporte Técnico). Monitoreo de sitios industriales, infraestructura, producción, CCTV y RRHH." />
     <title>POST | Portal de Soporte Técnico</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Syne:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Rajdhani:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;600;700&family=Share+Tech+Mono&family=Source+Code+Pro:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
     <script>
-      // Inline theme init to prevent flash
-      (function() {
+      // Inline theme init to prevent FOUC
+      (function () {
         try {
-          var theme = localStorage.getItem('post-theme') || 'dark';
+          var valid = [
+            'midnight-noc',
+            'cyberpunk-overdrive',
+            'industrial-amber',
+            'clean-swiss-light',
+            'paper-brutalist',
+            'matrix-terminal',
+            'solar-flare',
+            'nordic-frost'
+          ];
+          var raw = localStorage.getItem('post-theme');
+          var theme = valid.indexOf(raw) !== -1
+            ? raw
+            : raw === 'light'
+            ? 'clean-swiss-light'
+            : 'midnight-noc';
+          var isLight = theme === 'clean-swiss-light' || theme === 'paper-brutalist';
           var mode = localStorage.getItem('post-mode') || 'full';
-          document.documentElement.classList.remove('light', 'dark');
-          document.documentElement.classList.add(theme);
-          document.documentElement.setAttribute('data-mode', mode);
+          var fontOverride = localStorage.getItem('post-font-override');
+          var root = document.documentElement;
+          root.setAttribute('data-theme', theme);
+          root.classList.remove('light', 'dark');
+          root.classList.add(isLight ? 'light' : 'dark');
+          if (mode === 'guard') root.setAttribute('data-mode', 'guard');
+          if (fontOverride && fontOverride !== 'default') {
+            root.setAttribute('data-font-override', fontOverride);
+          }
         } catch (e) {}
       })();
     </script>
   </head>
-  <body class="min-h-screen bg-background font-sans antialiased">
+  <body class="min-h-screen font-sans antialiased">
     <div id="root"></div>
     <!-- Layers for portals -->
     <div id="portal-toast"></div>
