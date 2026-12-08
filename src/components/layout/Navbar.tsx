@@ -8,12 +8,21 @@ import {
   Volume2,
   VolumeX,
   ShieldAlert,
+  LogOut,
+  UserCircle,
 } from 'lucide-react';
 import { Device, Site } from '../../types/monitoring';
 
+export interface NavbarUser {
+  displayName: string;
+  username: string;
+  roleLabel: string;
+  isSuperadmin: boolean;
+}
+
 interface NavbarProps {
-  currentProfile: 'soporte' | 'admin';
-  onToggleProfile: (profile: 'soporte' | 'admin') => void;
+  user: NavbarUser | null;
+  onLogout: () => void;
   activeIncidentsCount: number;
   activeProductiveCount?: number;
   activeSupportCount?: number;
@@ -38,8 +47,8 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
-  currentProfile,
-  onToggleProfile,
+  user,
+  onLogout,
   activeIncidentsCount,
   activeProductiveCount = 0,
   activeSupportCount = 0,
@@ -58,6 +67,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
   // Filtered search results
   const filteredDevices =
@@ -304,34 +314,56 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </button>
 
-          {/* Profile Switcher */}
-          <div
-            className="flex items-center p-0.5 theme-surface-subtle"
-            style={{ borderRadius: 'var(--radius-button)' }}
-          >
-            <button
-              onClick={() => onToggleProfile('soporte')}
-              className={`px-2 py-1 text-[11px] font-medium transition-all ${
-                currentProfile === 'soporte'
-                  ? 'theme-pill-accent'
-                  : 'theme-text-muted hover:theme-text-primary'
-              }`}
-              title="Perfil Soporte TI: Visualización de disponibilidad y alarmas"
-            >
-              Soporte
-            </button>
-            <button
-              onClick={() => onToggleProfile('admin')}
-              className={`px-2 py-1 text-[11px] font-medium transition-all ${
-                currentProfile === 'admin'
-                  ? 'theme-pill-accent'
-                  : 'theme-text-muted hover:theme-text-primary'
-              }`}
-              title="Perfil Admin: Topología editable y diagnóstico avanzado"
-            >
-              Admin
-            </button>
-          </div>
+          {/* Perfil / sesion del usuario autenticado */}
+          {user && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsUserMenuOpen((v) => !v)}
+                className="flex items-center gap-2 px-2 py-1.5 theme-surface-subtle transition-all cursor-pointer"
+                style={{ borderRadius: 'var(--radius-button)' }}
+                title="Sesión iniciada"
+                aria-haspopup="menu"
+                aria-expanded={isUserMenuOpen}
+              >
+                <UserCircle className="w-4 h-4 theme-text-accent shrink-0" />
+                <span className="hidden sm:flex flex-col text-left leading-tight">
+                  <span className="text-[11px] font-semibold theme-text-primary max-w-[130px] truncate">
+                    {user.displayName}
+                  </span>
+                  <span className="text-[9px] font-mono uppercase tracking-wide theme-text-muted">
+                    {user.roleLabel}
+                  </span>
+                </span>
+              </button>
+
+              {isUserMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 theme-card-elevated p-1.5 z-50 min-w-[210px] shadow-xl">
+                  <div className="px-2 py-1.5">
+                    <div className="text-[11px] font-semibold theme-text-primary truncate">
+                      {user.displayName}
+                    </div>
+                    <div className="text-[10px] font-mono theme-text-muted truncate">
+                      {user.username} · {user.roleLabel}
+                    </div>
+                  </div>
+                  <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-divider)' }} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUserMenuOpen(false);
+                      onLogout();
+                    }}
+                    className="w-full text-left px-2 py-1.5 text-xs font-medium flex items-center gap-2 theme-text-secondary hover:theme-text-primary transition-colors cursor-pointer"
+                    style={{ borderRadius: 'var(--radius-button)' }}
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Cerrar sesión
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Floating Windows indicator */}
           {floatingWindowsCount > 0 && (

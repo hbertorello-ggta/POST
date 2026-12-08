@@ -60,7 +60,7 @@ const MENU_ITEMS: MenuLinkItem[] = [
   { id: 'configuracion', label: 'Configuración', href: '#configuracion', icon: Settings },
 ];
 
-const SINGLE_LOGGED_USER = {
+const FALLBACK_USER = {
   name: 'Usuario',
   role: 'SESIÓN ACTIVA',
   initials: 'U',
@@ -73,13 +73,21 @@ export interface GlassSidebarProps {
   className?: string;
   activeSection?: SidebarSectionId | null;
   onSelectSection?: (section: SidebarSectionId) => void;
+  visibleSections?: SidebarSectionId[];
+  currentUser?: { name: string; role: string; initials: string };
 }
 
 export const GlassSidebar: React.FC<GlassSidebarProps> = ({
   className,
   activeSection = null,
   onSelectSection,
+  visibleSections,
+  currentUser,
 }) => {
+  const sidebarUser = currentUser ?? FALLBACK_USER;
+  const menuItems = visibleSections
+    ? MENU_ITEMS.filter((item) => visibleSections.includes(item.id))
+    : MENU_ITEMS;
   const [isExpanded, setIsExpanded] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const prefersReducedMotion = useReducedMotion();
@@ -308,7 +316,7 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
           className="relative z-10 flex-1 px-3 py-5 flex flex-col gap-2"
           aria-label="Opciones del menu"
         >
-          {MENU_ITEMS.map((item, index) => {
+          {menuItems.map((item, index) => {
             const Icon = item.icon;
             const isSelected = activeSection === item.id;
             const isHovered = hoveredId === item.id;
@@ -515,7 +523,7 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
                 className="text-[13px] font-semibold tracking-wide"
                 style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}
               >
-                {SINGLE_LOGGED_USER.initials}
+                {sidebarUser.initials}
               </span>
               <span
                 className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2"
@@ -552,13 +560,13 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
                     className="text-[10px] font-medium tracking-[0.4px] uppercase truncate"
                     style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}
                   >
-                    {SINGLE_LOGGED_USER.role}
+                    {sidebarUser.role}
                   </div>
                   <div
                     className="text-[14px] font-medium truncate mt-0.5"
                     style={{ color: 'var(--text-primary)' }}
                   >
-                    {SINGLE_LOGGED_USER.name}
+                    {sidebarUser.name}
                   </div>
                 </motion.div>
               )}
@@ -601,13 +609,13 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
                     className="block text-[10px] tracking-[0.4px] uppercase"
                     style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}
                   >
-                    {SINGLE_LOGGED_USER.role}
+                    {sidebarUser.role}
                   </span>
                   <span
                     className="block text-[12px] font-medium"
                     style={{ color: 'var(--text-primary)' }}
                   >
-                    {SINGLE_LOGGED_USER.name}
+                    {sidebarUser.name}
                   </span>
                 </motion.span>
               )}

@@ -11,6 +11,7 @@ import {
   TopologyNode,
   ZabbixItemReading,
 } from '../types/monitoring';
+import { apiFetch } from './api';
 
 export type { ZabbixItemReading };
 
@@ -56,18 +57,7 @@ export interface HostHistoryResponse {
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try {
-      const body = (await res.json()) as { error?: string };
-      if (body?.error) msg = body.error;
-    } catch {
-      // ignore non-json error body
-    }
-    throw new Error(msg);
-  }
-  return (await res.json()) as T;
+  return apiFetch<T>(url, init);
 }
 
 export function fetchZabbixDashboard(force = false): Promise<ZabbixDashboardResponse> {
@@ -153,7 +143,7 @@ export async function saveSiteTopologyRemote(
 
 export async function resetSiteTopologyRemote(siteCode: string): Promise<void> {
   try {
-    await fetch(`/api/sites/${encodeURIComponent(siteCode)}/topology`, { method: 'DELETE' });
+    await apiFetch(`/api/sites/${encodeURIComponent(siteCode)}/topology`, { method: 'DELETE' });
   } catch {
     // ignore offline errors
   }

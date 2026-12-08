@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 
 export default defineConfig({
+  // En produccion se publica bajo https://setebos/post/
+  base: process.env.NODE_ENV === 'production' ? '/post/' : '/',
   plugins: [react()],
   resolve: {
     alias: {
@@ -16,7 +18,9 @@ export default defineConfig({
       overlay: true,
     },
     proxy: {
-      '/api': 'http://localhost:4000',
+      // changeOrigin: false conserva el Host del navegador para que la
+      // validacion de origen de la API acepte el mismo host (incluido LAN/IP).
+      '/api': { target: 'http://localhost:4000', changeOrigin: false },
     },
   },
   build: {

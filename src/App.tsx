@@ -29,6 +29,7 @@ import { DeviceDetailModal } from './components/device/DeviceDetailModal';
 import { IncidentCorrelationDrawer } from './components/incident/IncidentCorrelationDrawer';
 import { FloatingWindowManager } from './components/floating/FloatingWindowManager';
 import { sound } from './lib/audio';
+import { useAuth } from './lib/auth';
 import {
   buildConfiguredSitesList,
   buildSiteCatalog,
@@ -54,6 +55,16 @@ import {
 type ViewMode = 'overview' | 'site_detail' | 'global_area' | 'topology' | 'themes' | 'settings';
 
 export default function App() {
+  const { session, can, logout } = useAuth();
+  const authorizedSiteCodes = session?.sites ?? null;
+  const isSiteAuthorized = (code: string): boolean =>
+    !authorizedSiteCodes || authorizedSiteCodes.includes(code.toUpperCase());
+  const canViewSettings =
+    can('monitoring.scope.configure') ||
+    can('users.view') ||
+    can('catalog.sites.manage') ||
+    can('catalog.categories.manage');
+
   // Navigation & View state
   const [viewMode, setViewMode] = useState<ViewMode>('overview');
   const [selectedSiteId, setSelectedSiteId] = useState<SiteId>('PLR');
@@ -170,12 +181,19 @@ export default function App() {
     );
   }, [monitoringConfig.enabledSites, sourceSites, enabledDevices, sourceDevices, sourceIncidents]);
 
+  const visibleConfiguredSites = useMemo(
+    () => configuredSites.filter((s) => !authorizedSiteCodes || authorizedSiteCodes.includes(String(s.id).toUpperCase())),
+    [configuredSites, authorizedSiteCodes]
+  );
+
+  const visibleSiteCatalog = useMemo(
+    () => availableSiteCatalog.filter((s) => !authorizedSiteCodes || authorizedSiteCodes.includes(s.code.toUpperCase())),
+    [availableSiteCatalog, authorizedSiteCodes]
+  );
+
   // Visual Theme & Typography state
   const [activeThemeId, setActiveThemeId] = useState<ThemeId>(() => readInitialTheme());
   const [fontOverride, setFontOverride] = useState<FontOverrideId>(() => readInitialFontOverride());
-
-  // Active user profile ('soporte' | 'admin')
-  const [currentProfile, setCurrentProfile] = useState<'soporte' | 'admin'>('soporte');
 
   // Business Rules & UX Modes
   const [isGuardMode, setIsGuardMode] = useState<boolean>(false);
@@ -220,6 +238,7 @@ export default function App() {
   };
 
   const handleSelectSite = (siteId: string) => {
+    if (!isSiteAuthorized(siteId)) return;
     sound.playClick();
     const validSiteId = siteId as SiteId;
     setSelectedSiteId(validSiteId);
@@ -239,6 +258,7 @@ export default function App() {
   };
 
   const handleSelectSiteArea = (siteId: SiteId, areaId: FunctionalAreaId) => {
+    if (!isSiteAuthorized(siteId)) return;
     sound.playClick();
     setSelectedSiteId(siteId);
     setSelectedAreaId(areaId);
@@ -247,6 +267,7 @@ export default function App() {
   };
 
   const handleOpenTopology = () => {
+    if (!can('topology.view')) return;
     sound.playClick();
     setViewMode('topology');
   };
@@ -256,6 +277,7 @@ export default function App() {
     if (section === 'tema') {
       setViewMode('themes');
     } else if (section === 'configuracion') {
+      if (!canViewSettings && !can('users.view')) return;
       setViewMode('settings');
     }
   };
@@ -374,15 +396,24 @@ export default function App() {
 
   // Filter configured sites if Guard Mode is active
   const displayedSites = isGuardMode
-    ? configuredSites.filter((s) => s.status === 'critical' || s.status === 'warning')
-    : configuredSites;
+    ? visibleConfiguredSites.filter((s) => s.status === 'critical' || s.status === 'warning')
+    : visibleConfiguredSites;
 
   return (
     <div className="min-h-screen flex flex-col theme-app-shell">
       {/* Primary Top Header Navigation */}
       <Navbar
-        currentProfile={currentProfile}
-        onToggleProfile={setCurrentProfile}
+        user={
+          session
+            ? {
+                displayName: session.user.displayName,
+                username: session.user.username,
+                roleLabel: session.user.role.label,
+                isSuperadmin: session.user.role.isSuperadmin,
+              }
+            : null
+        }
+        onLogout={() => void logout()}
         activeIncidentsCount={enabledIncidents.length}
         activeProductiveCount={productiveCount}
         activeSupportCount={supportAlertsCount}
@@ -393,7 +424,7 @@ export default function App() {
         floatingWindowsCount={floatingWindows.length}
         onNavigateHome={handleNavigateHome}
         devices={enabledDevices}
-        sites={configuredSites}
+        sites={visibleConfiguredSites}
         onSelectDevice={handleOpenDeviceDetail}
         onSelectSite={handleSelectSite}
         isGuardMode={isGuardMode}
@@ -475,6 +506,22 @@ export default function App() {
             : null
         }
         onSelectSection={handleSidebarSelect}
+        visibleSections={canViewSettings ? ['tema', 'configuracion'] : ['tema']}
+        currentUser={
+          session
+            ? {
+                name: session.user.displayName,
+                role: session.user.role.label.toUpperCase(),
+                initials: session.user.displayName
+                  .split(/\s+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((part) => part[0])
+                  .join('')
+                  .toUpperCase() || session.user.username.slice(0, 2).toUpperCase(),
+              }
+            : undefined
+        }
       />
 
       {/* Main Dynamic Viewport */}
@@ -515,8 +562,8 @@ export default function App() {
 
             {viewMode === 'settings' && (
               <SettingsView
-                availableSites={availableSiteCatalog}
-                allDevices={sourceDevices}
+                availableSites={visibleSiteCatalog}
+                allDevices={sourceDevices.filter((d) => isSiteAuthorized(String(d.siteId)))}
                 enabledDevicesCount={enabledDevices.length}
                 monitoringConfig={monitoringConfig}
                 onSaveMonitoringConfig={handleSaveMonitoringConfig}
@@ -551,14 +598,14 @@ export default function App() {
                 onSelectDevice={handleOpenDeviceDetail}
                 onOpenTopology={handleOpenTopology}
                 onPinFloatingWindow={handlePinFloatingWindow}
-                currentProfile={currentProfile}
+                canViewTopology={can('topology.view')}
               />
             )}
 
             {viewMode === 'global_area' && currentArea && (
               <GlobalAreaView
                 areaId={selectedAreaId}
-                sites={configuredSites}
+                sites={visibleConfiguredSites}
                 devices={enabledDevices}
                 functionalAreas={FUNCTIONAL_AREAS}
                 onBackToOverview={handleNavigateHome}
@@ -573,7 +620,7 @@ export default function App() {
                 allSiteDevices={enabledDevices.filter((d) => d.siteId === selectedSiteId)}
                 onSelectDevice={handleOpenDeviceDetail}
                 onBackToSite={() => setViewMode('site_detail')}
-                currentProfile={currentProfile}
+                canEdit={can('topology.edit')}
               />
             )}
           </motion.div>

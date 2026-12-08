@@ -120,7 +120,7 @@ interface NetworkTopologyViewProps {
   allSiteDevices: Device[];
   onSelectDevice: (device: Device) => void;
   onBackToSite: () => void;
-  currentProfile: 'soporte' | 'admin';
+  canEdit: boolean;
 }
 
 export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
@@ -128,7 +128,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
   allSiteDevices,
   onSelectDevice,
   onBackToSite,
-  currentProfile,
+  canEdit,
 }) => {
   // Garantiza respeto absoluto a las coordenadas (x, y) persistidas,
   // asignando fallback únicamente si algún nodo puntual viniera corrupto/sin coordenadas.
@@ -159,6 +159,10 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
 
   // Modo Configuración
   const [isConfigMode, setIsConfigMode] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const configSnapshotRef = useRef<{ nodes: TopologyNode[]; links: TopologyLink[] } | null>(null);
+  const isConfigModeRef = useRef(isConfigMode);
+  isConfigModeRef.current = isConfigMode;
   const [configTab, setConfigTab] = useState<'hosts' | 'presets'>('hosts');
   const [hostSearch, setHostSearch] = useState('');
   const [customLabel, setCustomLabel] = useState('');
@@ -221,6 +225,9 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     setLinks(initial.links);
     setSelectedNodeId(null);
     setSelectedLinkId(null);
+    setIsConfigMode(false);
+    setHasUnsavedChanges(false);
+    configSnapshotRef.current = null;
 
     fetchSiteTopologyRemote(site.id).then((remote) => {
       if (!active) return;
@@ -250,9 +257,14 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
   }, [allSiteDevices]);
 
   // Auto-guarda cambios en localStorage y debounced en PostgreSQL
+  // (desactivado mientras Modo Configuración está activo; ahí se guarda solo al confirmar)
   const saveTimerRef = useRef<number | null>(null);
   const persistTopology = useCallback(
     (nextNodes: TopologyNode[], nextLinks: TopologyLink[], immediate = false) => {
+      if (isConfigModeRef.current) {
+        setHasUnsavedChanges(true);
+        return;
+      }
       saveLocalSiteTopology(site.id, nextNodes, nextLinks);
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       const commit = async () => {
@@ -708,7 +720,17 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
 
   const handleCancelOrder = () => setIsOrderingOpen(false);
 
-  // FASE 3: Guardado explícito inmediato cancelando cualquier debounce pendiente
+  const handleToggleConfigMode = useCallback(() => {
+    setIsConfigMode((prev) => {
+      const next = !prev;
+      if (next && !hasUnsavedChanges) {
+        configSnapshotRef.current = JSON.parse(JSON.stringify({ nodes, links }));
+      }
+      return next;
+    });
+  }, [hasUnsavedChanges, links, nodes]);
+
+  // Guardado explícito inmediato cancelando cualquier debounce pendiente
   const handleSaveExplicit = async () => {
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
@@ -716,11 +738,27 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     }
     saveLocalSiteTopology(site.id, nodes, links);
     const res = await saveSiteTopologyRemote(site.id, nodes, links);
+    configSnapshotRef.current = JSON.parse(JSON.stringify({ nodes, links }));
+    setHasUnsavedChanges(false);
     showToast(
       res.persisted
-        ? `Topología de ${site.id} guardada en servidor.`
-        : `Topología de ${site.id} guardada localmente.`
+        ? `Modificaciones de ${site.id} guardadas en servidor.`
+        : `Modificaciones de ${site.id} guardadas localmente.`
     );
+  };
+
+  // Cancela las modificaciones realizadas en Modo Configuración y restaura el último estado guardado
+  const handleCancelChanges = () => {
+    const snapshot = configSnapshotRef.current;
+    if (snapshot) {
+      setNodes(mergeLiveDeviceStatusIntoNodes(snapshot.nodes, allSiteDevices));
+      setLinks(snapshot.links);
+    }
+    setSelectedNodeId(null);
+    setSelectedLinkId(null);
+    setHasUnsavedChanges(false);
+    setIsConfigMode(false);
+    showToast('Modificaciones canceladas. Se restauró la última versión guardada.');
   };
 
   // FASE 1: botón "Reset" abre el modal crítico; el borrado ocurre al confirmar.
@@ -738,6 +776,8 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     setLinks(fresh.links);
     setSelectedNodeId(null);
     setSelectedLinkId(null);
+    configSnapshotRef.current = JSON.parse(JSON.stringify({ nodes: merged, links: fresh.links }));
+    setHasUnsavedChanges(false);
     sceneRef.current?.resetCamera();
     showToast(`Topología de ${site.id} restablecida.`);
   };
@@ -853,17 +893,19 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
             ))}
           </div>
 
-          <button
-            onClick={() => setIsConfigMode((v) => !v)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-button)] text-xs font-semibold border transition-all ${
-              isConfigMode
-                ? 'theme-btn-accent'
-                : 'theme-btn theme-text-accent'
-            }`}
-          >
-            <Settings2 className="w-3.5 h-3.5" />
-            <span>{isConfigMode ? 'Modo Config: ON' : 'Modo Configuración'}</span>
-          </button>
+          {canEdit && (
+            <button
+              onClick={handleToggleConfigMode}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-button)] text-xs font-semibold border transition-all ${
+                isConfigMode
+                  ? 'theme-btn-accent'
+                  : 'theme-btn theme-text-accent'
+              }`}
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              <span>{isConfigMode ? 'Modo Config: ON' : 'Modo Configuración'}</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -1219,8 +1261,8 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
               </button>
             </div>
 
-            {/* Acciones: Ordenar / Guardar / Reset — con modales de confirmación */}
-            <div className="p-2.5 theme-divider-b grid grid-cols-3 gap-1.5">
+            {/* Acciones: Ordenar / Reset — con modales de confirmación */}
+            <div className="p-2.5 theme-divider-b grid grid-cols-2 gap-1.5">
               <button
                 onClick={handleAutoLayout}
                 className="theme-btn px-2 py-1.5 text-[11px] font-medium flex items-center justify-center gap-1"
@@ -1228,13 +1270,6 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
               >
                 <Sparkles className="w-3 h-3 theme-text-accent" />
                 Ordenar
-              </button>
-              <button
-                onClick={() => void handleSaveExplicit()}
-                className="theme-pill-accent px-2 py-1.5 text-[11px] font-semibold flex items-center justify-center gap-1"
-              >
-                <Save className="w-3 h-3" />
-                Guardar
               </button>
               <button
                 onClick={handleRequestReset}
@@ -1359,6 +1394,33 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
                   ))}
                 </>
               )}
+            </div>
+
+            {/* Footer fijo: Guardar / Cancelar modificaciones */}
+            <div className="p-2.5 theme-divider-t bg-[var(--bg-surface-subtle)] space-y-1.5">
+              {hasUnsavedChanges && (
+                <div className="text-[10px] font-mono text-amber-300/90 text-center">
+                  Tenés cambios sin guardar
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSaveExplicit()}
+                  className="px-2.5 py-2 rounded-[var(--radius-button)] text-[11px] font-semibold flex items-center justify-center gap-1.5 bg-emerald-500/20 border border-emerald-400/65 text-emerald-300 backdrop-blur-md shadow-[0_0_16px_rgba(16,185,129,0.28)] hover:bg-emerald-500/30 hover:border-emerald-300/90 hover:shadow-[0_0_22px_rgba(16,185,129,0.48)] transition-all"
+                >
+                  <Save className="w-3.5 h-3.5 shrink-0" />
+                  <span>Guardar modificaciones</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancelChanges}
+                  className="px-2.5 py-2 rounded-[var(--radius-button)] text-[11px] font-semibold flex items-center justify-center gap-1.5 bg-rose-500/20 border border-rose-400/65 text-rose-300 backdrop-blur-md shadow-[0_0_16px_rgba(244,63,94,0.28)] hover:bg-rose-500/30 hover:border-rose-300/90 hover:shadow-[0_0_22px_rgba(244,63,94,0.48)] transition-all"
+                >
+                  <X className="w-3.5 h-3.5 shrink-0" />
+                  <span>Cancelar modificaciones</span>
+                </button>
+              </div>
             </div>
           </aside>
         )}

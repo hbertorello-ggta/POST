@@ -35,6 +35,8 @@ interface MonitoringScopeTabProps {
   onChangeCategoryFilter?: (category: HostCategoryId | 'all') => void;
   selectedItemHostId?: string | null;
   onChangeItemHostId?: (hostId: string | null) => void;
+  readOnly?: boolean;
+  readOnlyReason?: string;
   onDraftChange?: (draft: MonitoringConfig) => void;
 }
 
@@ -81,6 +83,8 @@ export const MonitoringScopeTab: React.FC<MonitoringScopeTabProps> = ({
   selectedItemHostId: controlledItemHostId,
   onChangeItemHostId,
   onDraftChange,
+  readOnly = false,
+  readOnlyReason,
 }) => {
   const [internalSubStep, setInternalSubStep] = useState<ScopeSubStep>('sites');
   const [internalCategoryFilter, setInternalCategoryFilter] = useState<HostCategoryId | 'all'>('all');
@@ -280,6 +284,12 @@ export const MonitoringScopeTab: React.FC<MonitoringScopeTabProps> = ({
 
   return (
     <div className="space-y-5">
+      {readOnly && (
+        <div className="theme-status-warning px-3.5 py-2.5 text-[11px] leading-snug flex items-center gap-2">
+          <span className="font-semibold uppercase font-mono">Solo lectura:</span>
+          <span>{readOnlyReason ?? 'Su cuenta no tiene permiso para modificar el alcance de monitoreo.'}</span>
+        </div>
+      )}
       {/* Selector de Nivel dentro de "Monitoreo y Alcance" (Sitios -> Hosts -> Items) */}
       <div className="theme-card p-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -637,7 +647,8 @@ export const MonitoringScopeTab: React.FC<MonitoringScopeTabProps> = ({
           <button
             type="button"
             onClick={handleSave}
-            className="theme-btn-accent px-4 py-2 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+            disabled={readOnly}
+            className="theme-btn-accent px-4 py-2 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Save className="w-3.5 h-3.5" />
             <span>Guardar Configuración</span>

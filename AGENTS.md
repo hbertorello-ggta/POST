@@ -1,0 +1,32 @@
+# POST — notas para agentes
+
+App de monitoreo/soporte TI. Frontend React + Vite (`src/`), API Fastify (`server/`), PostgreSQL.
+
+## Deploy a produccion
+
+Produccion corre en **Setebos**: https://setebos/post/
+
+```bash
+pnpm deploy:setebos          # sube el codigo, build, migraciones, restart y health check
+pnpm deploy:setebos:check    # diagnostico del servidor
+```
+
+Cuando el usuario diga "publicá", "deployá", "sincronizá" o "subí los cambios al server",
+corre `pnpm deploy:setebos` desde la raiz del proyecto. Tarda ~1 minuto.
+
+Detalles:
+- Servidor: `ssh SETEBOS` (alias en `~/.ssh/config`, clave ed25519, root).
+- Remoto: `/var/www/post` — servicio systemd `post-api` (Node 20 en `/opt/node20`, `127.0.0.1:4000`).
+- nginx: `/post/` -> `dist/`, `/post/api/` -> `127.0.0.1:4000/api/`.
+- El `.env` del servidor no se sube ni se pisa; los secretos viven solo alla.
+- Base: PostgreSQL local `post` / usuario `post_user`.
+
+## Base URL para la API en el cliente
+
+Vite compila con `base: '/post/'` en produccion. Usa `apiUrl('/api/...')` de `src/lib/api.ts`
+para que las llamadas funcionen bajo el subpath; no escribas `'/api/...'` crudo en `fetch`.
+
+## Notas
+
+- No commitees `.env` ni claves.
+- Si agregas rutas de nginx nuevas, hace falta un paso manual por SSH (`nginx -t && systemctl reload nginx`).

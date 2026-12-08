@@ -1108,12 +1108,14 @@ html[data-theme="paper-brutalist"] .theme-app-shell {
 
 .topo-node {
   position: absolute;
+  width: max-content;
   transform: translate(-50%, -100%);
   will-change: transform;
 }
 
 .topo-node img {
   display: block;
+  max-width: none;
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;

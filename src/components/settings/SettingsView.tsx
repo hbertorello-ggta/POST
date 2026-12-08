@@ -24,6 +24,7 @@ import {
   Wifi,
   XCircle,
 } from 'lucide-react';
+import { apiUrl } from '../../lib/api';
 import { Device, MonitoringConfig, SiteCatalogEntry } from '../../types/monitoring';
 import { MonitoringScopeTab, ScopeSubStep } from './MonitoringScopeTab';
 import {
@@ -34,6 +35,8 @@ import {
 import { isHostEnabled } from '../../lib/monitoringConfig';
 import { normalizeSiteCode } from '../../constants/sitesDictionary';
 import { sound } from '../../lib/audio';
+import { useAuth } from '../../lib/auth';
+import { UsersPermissionsTab } from './UsersPermissionsTab';
 
 export type SettingsTabId = 'monitoring' | 'alerts' | 'users' | 'integrations';
 
@@ -57,11 +60,11 @@ const OTHER_MODULES: SettingsTabDefinition[] = [
   },
   {
     id: 'users',
-    label: 'Usuarios y Roles',
-    description: 'Perfiles, permisos y Active Directory',
+    label: 'Usuarios y permisos',
+    description: 'Cuentas, permisos individuales y acceso a sitios',
     icon: Users,
-    available: false,
-    stageTag: 'Pronto',
+    available: true,
+    stageTag: 'Live',
   },
   {
     id: 'integrations',
@@ -122,7 +125,7 @@ const IntegrationsStatusPanel: React.FC<{ totalHosts: number }> = ({ totalHosts 
 
   const checkHealth = () => {
     setLoading(true);
-    fetch('/api/health')
+    fetch(apiUrl('/api/health'))
       .then((r) => r.json())
       .then((d: HealthStatus) => setHealth(d))
       .catch(() => setHealth(null))
@@ -214,6 +217,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onBackToOverview,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const { can } = useAuth();
+  const canConfigureScope = can('monitoring.scope.configure');
+
+  const visibleOtherModules = useMemo(
+    () => OTHER_MODULES.filter((tab) => (tab.id === 'users' ? can('users.view') : true)),
+    [can]
+  );
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>('monitoring');
   const [monitoringSubStep, setMonitoringSubStep] = useState<ScopeSubStep>('sites');
@@ -1010,7 +1020,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* OTROS MÓDULOS: Alertas, Usuarios, Integraciones */}
-            {OTHER_MODULES.map((tab) => {
+            {visibleOtherModules.map((tab) => {
               const Icon = tab.icon;
               const isSelected = activeTab === tab.id;
               const hoverKey = `mod-${tab.id}`;
@@ -1125,9 +1135,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               selectedItemHostId={selectedItemHostId}
               onChangeItemHostId={setSelectedItemHostId}
               onDraftChange={setLiveDraftConfig}
+              readOnly={!canConfigureScope}
+              readOnlyReason="Su cuenta no tiene el permiso monitoring.scope.configure para modificar el alcance del monitoreo."
             />
           ) : activeTab === 'integrations' ? (
             <IntegrationsStatusPanel totalHosts={allDevices.length} />
+          ) : activeTab === 'users' ? (
+            <UsersPermissionsTab />
           ) : (
             <div className="theme-card p-8 flex flex-col items-center text-center space-y-3">
               <div

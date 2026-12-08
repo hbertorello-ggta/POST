@@ -34,7 +34,7 @@ interface SiteDetailViewProps {
   onSelectDevice: (device: Device) => void;
   onOpenTopology: () => void;
   onPinFloatingWindow: (device: Device) => void;
-  currentProfile: 'soporte' | 'admin';
+  canViewTopology?: boolean;
 }
 
 export const SiteDetailView: React.FC<SiteDetailViewProps> = ({
@@ -47,6 +47,7 @@ export const SiteDetailView: React.FC<SiteDetailViewProps> = ({
   onSelectDevice,
   onOpenTopology,
   onPinFloatingWindow,
+  canViewTopology = true,
 }) => {
   const implementedAreas = allFunctionalAreas.filter((a) =>
     site.implementedAreas.includes(a.id)
@@ -144,14 +145,16 @@ export const SiteDetailView: React.FC<SiteDetailViewProps> = ({
             <span>Último sync: {site.lastUpdate.split(' ')[1] ?? site.lastUpdate}</span>
           </div>
 
-          <button
-            onClick={onOpenTopology}
-            className="flex items-center gap-1.5 px-3 py-1.5 theme-pill-accent hover:opacity-90 transition-all font-sans font-medium"
-            title="Abrir la Topología de Red y Switches de este sitio"
-          >
-            <Network className="w-4 h-4" />
-            <span>Topología de Red</span>
-          </button>
+          {canViewTopology && (
+            <button
+              onClick={onOpenTopology}
+              className="flex items-center gap-1.5 px-3 py-1.5 theme-pill-accent hover:opacity-90 transition-all font-sans font-medium"
+              title="Abrir la Topología de Red y Switches de este sitio"
+            >
+              <Network className="w-4 h-4" />
+              <span>Topología de Red</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -272,13 +275,15 @@ export const SiteDetailView: React.FC<SiteDetailViewProps> = ({
                   </p>
                 </div>
               </div>
-              <button
-                onClick={onOpenTopology}
-                className="px-3.5 py-1.5 theme-btn-accent font-semibold text-xs whitespace-nowrap shrink-0 flex items-center gap-1.5"
-              >
-                <span>Abrir Diagrama de Red</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </button>
+              {canViewTopology && (
+                <button
+                  onClick={onOpenTopology}
+                  className="px-3.5 py-1.5 theme-btn-accent font-semibold text-xs whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                >
+                  <span>Abrir Diagrama de Red</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           )}
 

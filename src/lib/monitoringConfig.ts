@@ -13,6 +13,7 @@ import {
   SiteCatalogEntry,
   SiteId,
 } from '../types/monitoring';
+import { apiUrl } from './api';
 
 export const MONITORING_CONFIG_STORAGE_KEY = 'post-monitoring-config';
 export const MONITORING_CONFIG_VERSION = 1;
@@ -300,7 +301,7 @@ export async function fetchApiSiteCodes(): Promise<string[]> {
   try {
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 2000);
-    const res = await fetch('/api/sites', { signal: controller.signal });
+    const res = await fetch(apiUrl('/api/sites'), { signal: controller.signal });
     window.clearTimeout(timeoutId);
 
     if (!res.ok) return [];
