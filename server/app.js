@@ -25,6 +25,7 @@ import {
 } from './auth.js';
 import { HttpError, createAccess } from './access.js';
 import { USERNAME_RE } from './bootstrap.js';
+import { createAssistant } from './assistant.js';
 
 const CODE_RE = /^[A-Z0-9]{2,5}$/;
 const CAT_RE = /^[a-z0-9_]{2,30}$/;
@@ -948,6 +949,128 @@ export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
     );
     return { entries: rows };
   });
+
+  // ---------------------------------------------------------------------
+  // Asistente: sesiones de chat y ejecucion de comandos en el servidor
+  // ---------------------------------------------------------------------
+  if (config.assistant && config.assistant.enabled !== false) {
+    const assistant = createAssistant({ config, pool });
+
+    const findSession = async (req, reply) => {
+      const id = String(req.params.id ?? '');
+      if (!UUID_RE.test(id)) {
+        bad(reply, 'Identificador de sesion invalido');
+        return null;
+      }
+      const { rows } = await query(
+        'SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = $1 AND user_id = $2',
+        [id, req.auth.user.id]
+      );
+      if (!rows.length) {
+        reply.code(404).send({ error: 'Sesion no encontrada' });
+        return null;
+      }
+      return rows[0];
+    };
+
+    app.get('/api/chat/status', { preHandler: requirePermission('assistant.use') }, async () => ({
+      enabled: true,
+      model: assistant.model ?? null,
+    }));
+
+    app.get('/api/chat/sessions', { preHandler: requirePermission('assistant.use') }, async (req) => {
+      const { rows } = await query(
+        'SELECT s.id, s.title, s.created_at, s.updated_at, ' +
+          '(SELECT count(*)::int FROM chat_messages m WHERE m.session_id = s.id) AS messages ' +
+          'FROM chat_sessions s WHERE s.user_id = $1 ORDER BY s.updated_at DESC LIMIT 100',
+        [req.auth.user.id]
+      );
+      return { sessions: rows };
+    });
+
+    app.post('/api/chat/sessions', { preHandler: requirePermission('assistant.use') }, async (req) => {
+      const rawTitle = req.body && typeof req.body.title === 'string' ? req.body.title.trim() : '';
+      const title = rawTitle ? rawTitle.slice(0, 120) : 'Nueva sesion';
+      const { rows } = await query(
+        'INSERT INTO chat_sessions (user_id, title) VALUES ($1, $2) RETURNING id, title, created_at, updated_at',
+        [req.auth.user.id, title]
+      );
+      return { session: { ...rows[0], messages: 0 } };
+    });
+
+    app.patch('/api/chat/sessions/:id', { preHandler: requirePermission('assistant.use') }, async (req, reply) => {
+      const session = await findSession(req, reply);
+      if (!session) return reply;
+      const title = req.body && typeof req.body.title === 'string' ? req.body.title.trim().slice(0, 120) : '';
+      if (!title) return bad(reply, 'El titulo no puede estar vacio');
+      const { rows } = await query(
+        'UPDATE chat_sessions SET title = $2, updated_at = now() WHERE id = $1 RETURNING id, title, created_at, updated_at',
+        [session.id, title]
+      );
+      return { session: rows[0] };
+    });
+
+    app.delete('/api/chat/sessions/:id', { preHandler: requirePermission('assistant.use') }, async (req, reply) => {
+      const session = await findSession(req, reply);
+      if (!session) return reply;
+      await query('DELETE FROM chat_sessions WHERE id = $1', [session.id]);
+      await audit(pool, req, {
+        action: 'chat.session_delete',
+        targetType: 'chat_session',
+        targetId: session.id,
+        details: { title: session.title },
+      });
+      return { ok: true };
+    });
+
+    app.get('/api/chat/sessions/:id/messages', { preHandler: requirePermission('assistant.use') }, async (req, reply) => {
+      const session = await findSession(req, reply);
+      if (!session) return reply;
+      const { rows } = await query(
+        'SELECT id, role, content, parts, status, created_at FROM chat_messages WHERE session_id = $1 ORDER BY created_at ASC LIMIT 400',
+        [session.id]
+      );
+      return { session, messages: rows };
+    });
+
+    app.post('/api/chat/sessions/:id/messages', { preHandler: requirePermission('assistant.use') }, async (req, reply) => {
+      const session = await findSession(req, reply);
+      if (!session) return reply;
+      const content = req.body && typeof req.body.content === 'string' ? req.body.content.trim() : '';
+      if (!content) return bad(reply, 'El mensaje esta vacio');
+      if (content.length > 8000) return bad(reply, 'El mensaje supera los 8000 caracteres');
+
+      const busy = await query(
+        "SELECT id FROM chat_messages WHERE session_id = $1 AND status = 'pending' LIMIT 1",
+        [session.id]
+      );
+      if (busy.rows.length) {
+        return reply.code(409).send({ error: 'El asistente todavia esta respondiendo en esta sesion' });
+      }
+
+      const { rows: userRows } = await query(
+        "INSERT INTO chat_messages (session_id, role, content, status) VALUES ($1, 'user', $2, 'done') " +
+          'RETURNING id, role, content, parts, status, created_at',
+        [session.id, content]
+      );
+      const { rows: assistantRows } = await query(
+        "INSERT INTO chat_messages (session_id, role, content, status) VALUES ($1, 'assistant', '', 'pending') " +
+          'RETURNING id, role, content, parts, status, created_at',
+        [session.id]
+      );
+      if (session.title === 'Nueva sesion') {
+        await query('UPDATE chat_sessions SET title = $2, updated_at = now() WHERE id = $1', [session.id, content.slice(0, 60)]);
+      }
+
+      const userId = req.auth.user.id;
+      const assistantMessage = assistantRows[0];
+      setImmediate(() => {
+        assistant.process({ sessionId: session.id, userId, messageId: assistantMessage.id }).catch(() => {});
+      });
+
+      return reply.code(202).send({ userMessage: userRows[0], assistantMessage });
+    });
+  }
 
   return app;
 }

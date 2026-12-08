@@ -7,7 +7,7 @@ import {
   useTransform,
   useReducedMotion,
 } from 'framer-motion';
-import { Palette, Settings } from 'lucide-react';
+import { Bot, Palette, Settings } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 /**
@@ -46,7 +46,7 @@ const ThemeRadialDivider: React.FC = () => (
   />
 );
 
-export type SidebarSectionId = 'tema' | 'configuracion';
+export type SidebarSectionId = 'asistente' | 'tema' | 'configuracion';
 
 interface MenuLinkItem {
   id: SidebarSectionId;

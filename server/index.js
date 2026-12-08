@@ -15,6 +15,8 @@ const start = async () => {
     if (config.databaseUrl) {
       await migrate(pool, log);
       await syncPermissions(pool, log);
+      const stale = await pool.query("UPDATE chat_messages SET status = 'interrupted' WHERE status = 'pending'");
+      if (stale.rowCount) log('turnos de chat interrumpidos por reinicio: ' + stale.rowCount);
       const admin = await ensureInitialAdmin(pool, config.initialAdmin, log);
       if (admin) await adoptLegacyData(pool, admin.id, log);
     } else {

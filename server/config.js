@@ -17,6 +17,19 @@ export const config = {
   loginMaxAttempts: Number(process.env.LOGIN_MAX_ATTEMPTS ?? 5),
   loginWindowMinutes: Number(process.env.LOGIN_WINDOW_MINUTES ?? 15),
   loginLockMinutes: Number(process.env.LOGIN_LOCK_MINUTES ?? 15),
+  // Asistente (chat con sesiones y shell en el servidor).
+  assistant: {
+    enabled: bool(process.env.CHAT_ENABLED, true),
+    baseUrl: process.env.AI_BASE_URL,
+    apiKey: process.env.AI_API_KEY,
+    model: process.env.AI_MODEL ?? 'auto',
+    validateCerts: bool(process.env.AI_VALIDATE_CERTS, true),
+    timeoutMs: Number(process.env.AI_TIMEOUT_MS ?? 120000),
+    maxTokens: Number(process.env.AI_MAX_TOKENS ?? 1200),
+    maxSteps: Number(process.env.CHAT_MAX_STEPS ?? 4),
+    commandTimeoutMs: Number(process.env.CHAT_COMMAND_TIMEOUT_MS ?? 120000),
+    maxOutputChars: Number(process.env.CHAT_MAX_OUTPUT_CHARS ?? 8000),
+  },
   // Administrador inicial (solo se usa si no existe ningun administrador activo).
   initialAdmin: {
     username: process.env.INITIAL_ADMIN_USERNAME,

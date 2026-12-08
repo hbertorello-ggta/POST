@@ -25,6 +25,7 @@ import { GlobalAreaView } from './components/global/GlobalAreaView';
 import { NetworkTopologyView } from './components/topology/NetworkTopologyView';
 import { ThemesView } from './components/themes/ThemesView';
 import { SettingsView } from './components/settings/SettingsView';
+import { ChatView } from './components/chat/ChatView';
 import { DeviceDetailModal } from './components/device/DeviceDetailModal';
 import { IncidentCorrelationDrawer } from './components/incident/IncidentCorrelationDrawer';
 import { FloatingWindowManager } from './components/floating/FloatingWindowManager';
@@ -52,7 +53,7 @@ import {
   applyThemeToDocument,
 } from './lib/themes';
 
-type ViewMode = 'overview' | 'site_detail' | 'global_area' | 'topology' | 'themes' | 'settings';
+type ViewMode = 'overview' | 'site_detail' | 'global_area' | 'topology' | 'themes' | 'settings' | 'chat';
 
 export default function App() {
   const { session, can, logout } = useAuth();
@@ -506,7 +507,11 @@ export default function App() {
             : null
         }
         onSelectSection={handleSidebarSelect}
-        visibleSections={canViewSettings ? ['tema', 'configuracion'] : ['tema']}
+        visibleSections={[
+          ...(can('assistant.use') ? (['asistente'] as SidebarSectionId[]) : []),
+          'tema',
+          ...(canViewSettings ? (['configuracion'] as SidebarSectionId[]) : []),
+        ]}
         currentUser={
           session
             ? {
@@ -559,6 +564,8 @@ export default function App() {
                 }}
               />
             )}
+
+            {viewMode === 'chat' && <ChatView onBackToOverview={handleNavigateHome} />}
 
             {viewMode === 'settings' && (
               <SettingsView

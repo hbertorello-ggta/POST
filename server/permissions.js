@@ -146,6 +146,14 @@ export const PERMISSIONS = [
     section: 'Auditoria',
     action: 'view',
   },
+  {
+    code: 'assistant.use',
+    label: 'Usar el asistente',
+    description: 'Conversa con el asistente integrado, que puede ejecutar comandos en el servidor.',
+    module: 'Asistente',
+    section: 'Chat',
+    action: 'use',
+  },
 ];
 
 export const PERMISSION_CODES = PERMISSIONS.map((p) => p.code);
