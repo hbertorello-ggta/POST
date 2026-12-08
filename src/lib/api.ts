@@ -12,6 +12,12 @@ export function apiUrl(url: string): string {
   return url.startsWith('/api/') ? API_BASE + url : url;
 }
 
+/** Prefija recursos estaticos de /public con el base de despliegue (ej: /post/equipment/...). */
+export function assetUrl(path: string): string {
+  if (!path.startsWith('/')) return path;
+  return API_BASE + path;
+}
+
 let csrfToken: string | null = null;
 
 export function setCsrfToken(token: string | null): void {

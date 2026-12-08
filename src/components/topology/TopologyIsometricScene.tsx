@@ -11,6 +11,7 @@ import { TopologyLink, TopologyNode } from '../../types/monitoring';
 import { LinkLiveEvaluation } from '../../lib/topologyStorage';
 import { NodeHealth, NodeHealthTone } from '../../lib/topologyNodeHealth';
 import { resolveNodeSprite, TopologySprite } from '../../lib/topologyAssets';
+import { assetUrl } from '../../lib/api';
 
 export interface ScreenPos {
   x: number;
@@ -257,7 +258,7 @@ const NodeSprite: React.FC<NodeSpriteProps> = ({
         />
       )}
       <img
-        src={sprite.file}
+        src={assetUrl(sprite.file)}
         alt=""
         draggable={false}
         style={{
