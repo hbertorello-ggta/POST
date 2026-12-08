@@ -61,3 +61,14 @@ deploy quedo lanzado y el progreso se sigue en `/var/log/post-deploy.log`
 El chat ejecuta comandos con los permisos del servicio, de modo que quien tenga
 `assistant.use` puede operar el servidor. Mantener el permiso restringido a
 administradores y el gateway con una clave propia.
+
+## Configuracion del servicio (SETEBOS)
+
+Fuera del repositorio, en el servidor:
+
+- `/etc/sudoers.d/post-assistant`: comandos acotados que `www-data` puede correr como root.
+- `/etc/systemd/system/post-api.service.d/assistant.conf`: `NoNewPrivileges=false` y
+  `ProtectSystem=no`. Sin eso, `sudo` falla dentro del servicio ("the no new privileges
+  flag is set") y el asistente no puede publicar ni tocar archivos fuera de `/var/www/post`.
+
+Replicar ambos archivos al mover POST a otro servidor.
