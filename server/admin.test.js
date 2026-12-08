@@ -256,6 +256,46 @@ d(NOMBRE, () => {
     assert.equal(nueva.body.user.mustChangePassword, true);
   });
 
+  test('el nombre de usuario no se puede modificar en una cuenta existente', async () => {
+    const fijo = await ctx.createUser({ username: 'fijo' });
+    const cambio = await rootClient({
+      method: 'PUT',
+      url: '/api/admin/users/' + fijo.id,
+      payload: { username: 'otro.nombre' },
+    });
+    assert.equal(cambio.statusCode, 409);
+
+    const mismo = await rootClient({
+      method: 'PUT',
+      url: '/api/admin/users/' + fijo.id,
+      payload: { username: 'fijo', displayName: 'Fijo Editado' },
+    });
+    assert.equal(mismo.statusCode, 200);
+    assert.equal(mismo.json().username, 'fijo');
+    assert.equal(mismo.json().displayName, 'Fijo Editado');
+  });
+
+  test('eliminar usuario borra la cuenta y sus sesiones con protecciones', async () => {
+    const borrable = await ctx.createUser({ username: 'borrable', permissions: ['users.view'] });
+    const cliente = asClient(ctx.app, await login(ctx.app, borrable.username));
+    assert.equal((await cliente({ url: '/api/admin/users' })).statusCode, 200);
+
+    assert.equal((await rootClient({ method: 'DELETE', url: '/api/admin/users/no-es-uuid' })).statusCode, 400);
+    assert.equal((await rootClient({ method: 'DELETE', url: '/api/admin/users/' + randomUUID() })).statusCode, 404);
+    assert.equal((await rootClient({ method: 'DELETE', url: '/api/admin/users/' + root.id })).statusCode, 409);
+
+    const sistema = await ctx.createUser({ username: 'legacy.baja', isSystem: true, isActive: false });
+    assert.equal((await rootClient({ method: 'DELETE', url: '/api/admin/users/' + sistema.id })).statusCode, 409);
+
+    const baja = await rootClient({ method: 'DELETE', url: '/api/admin/users/' + borrable.id });
+    assert.equal(baja.statusCode, 204);
+    assert.equal((await cliente({ url: '/api/sites' })).statusCode, 401);
+    assert.equal((await login(ctx.app, 'borrable')).res.statusCode, 401);
+
+    const lista = await rootClient({ url: '/api/admin/users' });
+    assert.ok(!lista.json().users.some((u) => u.username === 'borrable'));
+  });
+
   test('un gestor no puede modificar ni resetear a un administrador', async () => {
     const gestor = await ctx.createUser({
       username: 'gestor2',
@@ -282,6 +322,10 @@ d(NOMBRE, () => {
       })).statusCode,
       403
     );
+    assert.equal(
+      (await cliente({ method: 'DELETE', url: '/api/admin/users/' + root.id })).statusCode,
+      403
+    );
   });
 
   test('la auditoria administrativa no contiene claves ni hashes', async () => {
@@ -296,6 +340,7 @@ d(NOMBRE, () => {
       'user.permissions_update',
       'user.site_access_update',
       'user.password_reset',
+      'user.delete',
     ]) {
       assert.ok(actions.has(esperada), 'falta auditoria de ' + esperada);
     }

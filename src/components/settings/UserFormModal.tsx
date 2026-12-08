@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Loader2, Save, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, KeyRound, Loader2, Save, ShieldCheck, X } from 'lucide-react';
 import { apiFetch, jsonBody } from '../../lib/api';
 import { PermissionMatrix, PermissionDef } from './PermissionMatrix';
+import { UserPasswordResetModal } from './UserPasswordResetModal';
 import { EMAIL_RE, PublicUser, RoleDef, SiteOption, USERNAME_RE } from './userAdminTypes';
 
 interface UserFormModalProps {
@@ -11,10 +12,11 @@ interface UserFormModalProps {
   sites: SiteOption[];
   roles: RoleDef[];
   canManagePermissions: boolean;
+  canManageUsers: boolean;
   isSuperadminViewer: boolean;
   currentUserId: string;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (message?: string) => void;
 }
 
 const Field: React.FC<{
@@ -23,9 +25,7 @@ const Field: React.FC<{
   children: React.ReactNode;
 }> = ({ label, hint, children }) => (
   <label className="block space-y-1.5">
-    <span className="text-[11px] font-semibold uppercase tracking-wide theme-text-secondary font-mono">
-      {label}
-    </span>
+    <span className="text-[11px] font-semibold uppercase tracking-wide theme-text-secondary font-mono">{label}</span>
     {children}
     {hint && <span className="block text-[10px] theme-text-muted">{hint}</span>}
   </label>
@@ -38,6 +38,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   sites,
   roles,
   canManagePermissions,
+  canManageUsers,
   isSuperadminViewer,
   currentUserId,
   onClose,
@@ -57,6 +58,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>(user?.permissions ?? []);
   const [selectedSites, setSelectedSites] = useState<string[]>(user?.sites ?? []);
+  const [resettingPassword, setResettingPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -82,7 +84,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
 
   const allSitesSelected = useMemo(
     () => sites.length > 0 && sites.every((s) => selectedSites.includes(s.code)),
-    [sites, selectedSites]
+    [sites, selectedSites],
   );
 
   const validate = (): string | null => {
@@ -112,7 +114,6 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
     setError(null);
     try {
       const base = {
-        username: username.trim(),
         displayName: displayName.trim(),
         email: email.trim() || null,
         roleCode,
@@ -123,6 +124,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           method: 'POST',
           body: jsonBody({
             ...base,
+            username: username.trim(),
             password,
             permissions: selectedPermissions,
             sites: selectedSites,
@@ -159,235 +161,273 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/60 backdrop-blur-sm px-3 py-6">
-      <div className="w-full max-w-3xl theme-card-elevated shadow-2xl">
-        <div className="flex items-start justify-between gap-3 px-5 py-4 theme-divider-b">
-          <div>
-            <div className="text-[10px] font-mono uppercase tracking-widest theme-text-accent">
-              {isEdit ? 'Editar usuario' : 'Nuevo usuario'}
+    <>
+      <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/60 backdrop-blur-sm px-3 py-6">
+        <div className="w-full max-w-3xl theme-card-elevated shadow-2xl">
+          <div className="flex items-start justify-between gap-3 px-5 py-4 theme-divider-b">
+            <div>
+              <div className="text-[10px] font-mono uppercase tracking-widest theme-text-accent">
+                {isEdit ? 'Editar usuario' : 'Nuevo usuario'}
+              </div>
+              <h2 className="text-lg font-bold theme-heading">
+                {isEdit ? (user?.displayName ?? 'Usuario') : 'Alta de usuario'}
+              </h2>
+              {isEdit && user && (
+                <p className="text-[11px] font-mono theme-text-muted">
+                  {user.username} · {user.authProvider === 'ad' ? 'Directorio (AD)' : 'Clave local'}
+                </p>
+              )}
             </div>
-            <h2 className="text-lg font-bold theme-heading">
-              {isEdit ? user?.displayName ?? 'Usuario' : 'Alta de usuario'}
-            </h2>
-            {isEdit && user && (
-              <p className="text-[11px] font-mono theme-text-muted">
-                {user.username} · {user.authProvider === 'ad' ? 'Directorio (AD)' : 'Clave local'}
-              </p>
-            )}
+            <button type="button" onClick={onClose} className="theme-btn p-1.5 cursor-pointer" aria-label="Cerrar">
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="theme-btn p-1.5 cursor-pointer"
-            aria-label="Cerrar"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
 
-        <form onSubmit={handleSubmit}>
-          <div className="px-5 py-4 space-y-4">
-            {targetIsSystem && (
-              <div className="theme-status-warning px-3.5 py-2.5 text-[11px] flex items-center gap-2">
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                Usuario técnico del sistema: solo lectura.
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <Field label="Usuario" hint="Identificador de acceso, no se puede repetir.">
-                <input
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="w-full theme-input px-3 py-2 text-sm font-mono"
-                  disabled={saving || targetIsSystem}
-                  autoComplete="off"
-                />
-              </Field>
-              <Field label="Nombre visible">
-                <input
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full theme-input px-3 py-2 text-sm"
-                  disabled={saving || targetIsSystem}
-                />
-              </Field>
-              <Field label="Email">
-                <input
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  type="email"
-                  className="w-full theme-input px-3 py-2 text-sm"
-                  disabled={saving || targetIsSystem}
-                  placeholder="opcional"
-                />
-              </Field>
-              <Field
-                label="Rol"
-                hint={
-                  roleLocked
-                    ? isSelf
-                      ? 'No puede cambiar su propio rol.'
-                      : 'Solo un administrador puede asignar roles.'
-                    : 'El rol administrador otorga acceso total automático.'
-                }
-              >
-                <select
-                  value={roleCode}
-                  onChange={(e) => setRoleCode(e.target.value)}
-                  className="w-full theme-input px-3 py-2 text-sm"
-                  disabled={saving || roleLocked}
-                >
-                  {roles.map((role) => (
-                    <option key={role.code} value={role.code}>
-                      {role.label}
-                      {role.is_superadmin ? ' (acceso total)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-
-            {!isEdit && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <Field label="Clave inicial" hint="Mínimo 10 caracteres con letras y números.">
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full theme-input px-3 py-2 text-sm"
-                    disabled={saving}
-                    autoComplete="new-password"
-                  />
-                </Field>
-                <Field label="Confirmar clave">
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full theme-input px-3 py-2 text-sm"
-                    disabled={saving}
-                    autoComplete="new-password"
-                  />
-                </Field>
-              </div>
-            )}
-
-            <label className="flex items-center gap-2.5 text-xs theme-text-secondary cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isActive}
-                onChange={(e) => setIsActive(e.target.checked)}
-                disabled={saving || targetIsSystem || isSelf}
-                className="accent-[var(--accent-primary)]"
-              />
-              <span>
-                Cuenta activa
-                {isSelf && <span className="theme-text-muted"> (no puede desactivar su propia cuenta)</span>}
-              </span>
-            </label>
-
-            <div className="space-y-2">
-              <div className="text-[11px] font-mono uppercase tracking-widest font-semibold theme-text-secondary">
-                Permisos individuales
-              </div>
-              <PermissionMatrix
-                permissions={permissions}
-                selected={selectedPermissions}
-                onChange={setSelectedPermissions}
-                disabled={saving || permissionsBlocked}
-                inheritedAll={targetIsSuperadmin}
-                disabledReason={permissionsReason}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-[11px] font-mono uppercase tracking-widest font-semibold theme-text-secondary">
-                  Sitios autorizados
+          <form onSubmit={handleSubmit}>
+            <div className="px-5 py-4 space-y-4">
+              {targetIsSystem && (
+                <div className="theme-status-warning px-3.5 py-2.5 text-[11px] flex items-center gap-2">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  Usuario técnico del sistema: solo lectura.
                 </div>
-                {!sitesBlocked && sites.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSelectedSites(allSitesSelected ? [] : sites.map((s) => s.code))
-                    }
-                    className="text-[10px] font-mono theme-text-accent hover:underline cursor-pointer"
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <Field
+                  label="Usuario"
+                  hint={
+                    isEdit
+                      ? 'El identificador de acceso no se modifica. Si necesita otro, cree un usuario nuevo.'
+                      : 'Identificador de acceso, no se puede repetir.'
+                  }
+                >
+                  <input
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="w-full theme-input px-3 py-2 text-sm font-mono disabled:opacity-60"
+                    disabled={saving || targetIsSystem || isEdit}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field label="Nombre visible">
+                  <input
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    className="w-full theme-input px-3 py-2 text-sm"
+                    disabled={saving || targetIsSystem}
+                  />
+                </Field>
+                <Field label="Email">
+                  <input
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    type="email"
+                    className="w-full theme-input px-3 py-2 text-sm"
+                    disabled={saving || targetIsSystem}
+                    placeholder="opcional"
+                  />
+                </Field>
+                <Field
+                  label="Rol"
+                  hint={
+                    roleLocked
+                      ? isSelf
+                        ? 'No puede cambiar su propio rol.'
+                        : 'Solo un administrador puede asignar roles.'
+                      : 'El rol administrador otorga acceso total automático.'
+                  }
+                >
+                  <select
+                    value={roleCode}
+                    onChange={(e) => setRoleCode(e.target.value)}
+                    className="w-full theme-input px-3 py-2 text-sm"
+                    disabled={saving || roleLocked}
                   >
-                    {allSitesSelected ? 'Quitar todos' : 'Seleccionar todos'}
-                  </button>
+                    {roles.map((role) => (
+                      <option key={role.code} value={role.code}>
+                        {role.label}
+                        {role.is_superadmin ? ' (acceso total)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+
+              {!isEdit && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <Field label="Clave inicial" hint="Mínimo 10 caracteres con letras y números.">
+                    <input
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full theme-input px-3 py-2 text-sm"
+                      disabled={saving}
+                      autoComplete="new-password"
+                    />
+                  </Field>
+                  <Field label="Confirmar clave">
+                    <input
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="w-full theme-input px-3 py-2 text-sm"
+                      disabled={saving}
+                      autoComplete="new-password"
+                    />
+                  </Field>
+                </div>
+              )}
+
+              {isEdit && user && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-mono uppercase tracking-widest font-semibold theme-text-secondary">
+                    Clave de acceso
+                  </div>
+                  {user.authProvider === 'local' ? (
+                    <div className="theme-surface-subtle px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <p className="text-[11px] theme-text-muted leading-snug">
+                        Si el usuario olvidó su clave, defina una temporal. Se cerrarán sus sesiones activas.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setResettingPassword(true)}
+                        disabled={saving || targetIsSystem || !canManageUsers}
+                        className="theme-btn px-3 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Forzar nueva clave
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="theme-surface-subtle px-3.5 py-2.5 text-[11px] leading-snug theme-text-muted flex items-center gap-2">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      La clave se administra en el proveedor de identidad externo (AD).
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <label className="flex items-center gap-2.5 text-xs theme-text-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isActive}
+                  onChange={(e) => setIsActive(e.target.checked)}
+                  disabled={saving || targetIsSystem || isSelf}
+                  className="accent-[var(--accent-primary)]"
+                />
+                <span>
+                  Cuenta activa
+                  {isSelf && <span className="theme-text-muted"> (no puede desactivar su propia cuenta)</span>}
+                </span>
+              </label>
+
+              <div className="space-y-2">
+                <div className="text-[11px] font-mono uppercase tracking-widest font-semibold theme-text-secondary">
+                  Permisos individuales
+                </div>
+                <PermissionMatrix
+                  permissions={permissions}
+                  selected={selectedPermissions}
+                  onChange={setSelectedPermissions}
+                  disabled={saving || permissionsBlocked}
+                  inheritedAll={targetIsSuperadmin}
+                  disabledReason={permissionsReason}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-mono uppercase tracking-widest font-semibold theme-text-secondary">
+                    Sitios autorizados
+                  </div>
+                  {!sitesBlocked && sites.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSites(allSitesSelected ? [] : sites.map((s) => s.code))}
+                      className="text-[10px] font-mono theme-text-accent hover:underline cursor-pointer"
+                    >
+                      {allSitesSelected ? 'Quitar todos' : 'Seleccionar todos'}
+                    </button>
+                  )}
+                </div>
+                {sitesBlocked ? (
+                  <div className="theme-surface-subtle px-3.5 py-2.5 text-[11px] leading-snug theme-text-muted flex items-center gap-2">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {targetIsSuperadmin ? 'Acceso total a todos los sitios (actuales y futuros).' : sitesReason}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-px theme-card overflow-hidden">
+                    {sites.map((site) => {
+                      const checked = selectedSites.includes(site.code);
+                      return (
+                        <label
+                          key={site.code}
+                          className="flex items-start gap-2.5 px-3.5 py-2.5 cursor-pointer hover:opacity-90"
+                        >
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 accent-[var(--accent-primary)]"
+                            checked={checked}
+                            disabled={saving}
+                            onChange={() =>
+                              setSelectedSites((prev) =>
+                                prev.includes(site.code) ? prev.filter((c) => c !== site.code) : [...prev, site.code],
+                              )
+                            }
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-[11px] font-medium theme-text-primary leading-tight">
+                              {site.code} · {site.name}
+                            </span>
+                            <span className="block text-[10px] theme-text-muted truncate">
+                              {site.location ?? 'Sin ubicación'}
+                              {!site.active ? ' · inactivo' : ''}
+                            </span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
-              {sitesBlocked ? (
-                <div className="theme-surface-subtle px-3.5 py-2.5 text-[11px] leading-snug theme-text-muted flex items-center gap-2">
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {targetIsSuperadmin
-                      ? 'Acceso total a todos los sitios (actuales y futuros).'
-                      : sitesReason}
-                  </span>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-px theme-card overflow-hidden">
-                  {sites.map((site) => {
-                    const checked = selectedSites.includes(site.code);
-                    return (
-                      <label
-                        key={site.code}
-                        className="flex items-start gap-2.5 px-3.5 py-2.5 cursor-pointer hover:opacity-90"
-                      >
-                        <input
-                          type="checkbox"
-                          className="mt-0.5 accent-[var(--accent-primary)]"
-                          checked={checked}
-                          disabled={saving}
-                          onChange={() =>
-                            setSelectedSites((prev) =>
-                              prev.includes(site.code)
-                                ? prev.filter((c) => c !== site.code)
-                                : [...prev, site.code]
-                            )
-                          }
-                        />
-                        <span className="min-w-0">
-                          <span className="block text-[11px] font-medium theme-text-primary leading-tight">
-                            {site.code} · {site.name}
-                          </span>
-                          <span className="block text-[10px] theme-text-muted truncate">
-                            {site.location ?? 'Sin ubicación'}
-                            {!site.active ? ' · inactivo' : ''}
-                          </span>
-                        </span>
-                      </label>
-                    );
-                  })}
+
+              {error && (
+                <div className="theme-status-critical px-3.5 py-2.5 text-[11px] flex items-start gap-2" role="alert">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{error}</span>
                 </div>
               )}
             </div>
 
-            {error && (
-              <div className="theme-status-critical px-3.5 py-2.5 text-[11px] flex items-start gap-2" role="alert">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="px-5 py-3.5 theme-divider-t flex items-center justify-end gap-2">
-            <button type="button" onClick={onClose} className="theme-btn px-3.5 py-2 text-xs cursor-pointer">
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={saving || targetIsSystem}
-              className="theme-btn-accent px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              {isEdit ? 'Guardar cambios' : 'Crear usuario'}
-            </button>
-          </div>
-        </form>
+            <div className="px-5 py-3.5 theme-divider-t flex items-center justify-end gap-2">
+              <button type="button" onClick={onClose} className="theme-btn px-3.5 py-2 text-xs cursor-pointer">
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={saving || targetIsSystem}
+                className="theme-btn-accent px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+              >
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                {isEdit ? 'Guardar cambios' : 'Crear usuario'}
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
-    </div>
+
+      {resettingPassword && user && (
+        <UserPasswordResetModal
+          user={user}
+          onClose={() => setResettingPassword(false)}
+          onDone={(message) => {
+            setResettingPassword(false);
+            onSaved(message);
+          }}
+        />
+      )}
+    </>
   );
 };

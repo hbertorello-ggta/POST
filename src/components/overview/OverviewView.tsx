@@ -153,30 +153,34 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     }}
                   />
 
-                  <div className="flex items-start justify-between gap-3 mb-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div
-                        className="w-8 h-8 shrink-0 flex items-center justify-center theme-surface-subtle theme-text-secondary group-hover:theme-text-accent transition-colors"
-                        style={{ borderRadius: 'var(--radius-button)' }}
-                      >
-                        <Building2 className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <h3 className="text-base font-bold theme-heading group-hover:theme-text-accent transition-colors truncate">
-                            {site.name}
-                          </h3>
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 theme-surface-subtle theme-text-muted shrink-0">
-                            {site.id}
-                          </span>
+                  <div className="flex flex-col gap-3 w-full">
+                    {/* First row: Top bar with icon+ID on left, StatusBadge on right */}
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className="w-8 h-8 shrink-0 flex items-center justify-center theme-surface-subtle theme-text-secondary group-hover:theme-text-accent transition-colors"
+                          style={{ borderRadius: 'var(--radius-button)' }}
+                        >
+                          <Building2 className="w-4 h-4" />
                         </div>
-                        <p className="text-[11px] theme-text-muted tracking-tight truncate">
-                          {site.location}
-                        </p>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 theme-surface-subtle theme-text-muted shrink-0 whitespace-nowrap">
+                          {site.id}
+                        </span>
+                      </div>
+                      <div className="flex-shrink-0">
+                        <StatusBadge status={site.status} size="sm" />
                       </div>
                     </div>
 
-                    <StatusBadge status={site.status} size="sm" />
+                    {/* Second row: Title and location taking full width */}
+                    <div className="w-full">
+                      <h3 className="text-base font-bold theme-heading group-hover:theme-text-accent transition-colors leading-snug">
+                        {site.name}
+                      </h3>
+                      <p className="text-[11px] theme-text-muted tracking-tight">
+                        {site.location}
+                      </p>
+                    </div>
                   </div>
 
                   {/* Subtitle / Description */}

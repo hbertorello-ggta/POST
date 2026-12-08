@@ -768,10 +768,13 @@ export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
     }
     if (body.isActive === false && self) return bad(reply, 'No puede desactivar su propia cuenta', 409);
     if (body.username !== undefined && !USERNAME_RE.test(String(body.username).trim())) return bad(reply, 'Usuario invalido');
+    if (body.username !== undefined && String(body.username).trim() !== target.username) {
+      return bad(reply, 'El nombre de usuario no se puede modificar. Cree un usuario nuevo con el identificador deseado.', 409);
+    }
     if (body.email && !EMAIL_RE.test(String(body.email).trim())) return bad(reply, 'Email invalido');
 
     const next = {
-      username: body.username !== undefined ? String(body.username).trim() : target.username,
+      username: target.username,
       display_name: body.displayName !== undefined ? String(body.displayName).trim() : target.display_name,
       email: body.email !== undefined ? (body.email ? String(body.email).trim() : null) : target.email,
       role_code: body.roleCode !== undefined ? String(body.roleCode) : target.role_code,
@@ -784,8 +787,8 @@ export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
 
     try {
       await query(
-        'UPDATE users SET username = $2, display_name = $3, email = $4, role_code = $5, is_active = $6, updated_at = now() WHERE id = $1',
-        [id, next.username, next.display_name, next.email, next.role_code, next.is_active]
+        'UPDATE users SET display_name = $2, email = $3, role_code = $4, is_active = $5, updated_at = now() WHERE id = $1',
+        [id, next.display_name, next.email, next.role_code, next.is_active]
       );
     } catch (e) {
       if (e.code === '23505') return reply.code(409).send({ error: 'El nombre de usuario ya existe' });
@@ -802,13 +805,39 @@ export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
         username: next.username,
         roleCode: next.role_code,
         isActive: next.is_active,
-        changed: ['username', 'displayName', 'email', 'roleCode', 'isActive'].filter((k) => k in body),
+        changed: ['displayName', 'email', 'roleCode', 'isActive'].filter((k) => k in body),
       },
     });
     const user = await loadUser(id);
     const perms = (await query('SELECT permission_code FROM user_permissions WHERE user_id = $1 ORDER BY permission_code', [id])).rows.map((r) => r.permission_code);
     const sites = (await query('SELECT site_code FROM user_sites WHERE user_id = $1 ORDER BY position, site_code', [id])).rows.map((r) => r.site_code);
     return toPublicUser(user, perms, sites);
+  });
+
+  app.delete('/api/admin/users/:id', { preHandler: requirePermission('users.manage') }, async (req, reply) => {
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) return bad(reply, 'Identificador de usuario invalido');
+    const target = await loadUser(id);
+    if (!target) return reply.code(404).send({ error: 'Usuario no encontrado' });
+    if (target.is_system) return reply.code(409).send({ error: 'No se puede eliminar el usuario tecnico del sistema' });
+    if (id === req.auth.user.id) return bad(reply, 'No puede eliminar su propia cuenta', 409);
+    if (target.is_superadmin && !superadmin(req)) {
+      return reply.code(403).send({ error: 'Solo un administrador puede eliminar a otro administrador' });
+    }
+    try {
+      // Sesiones, permisos, sitios, ajustes de host y preferencias se eliminan por cascada.
+      await query('DELETE FROM users WHERE id = $1', [id]);
+    } catch (e) {
+      if (e.code === 'P0001') return reply.code(409).send({ error: e.message });
+      throw e;
+    }
+    await audit(pool, req, {
+      action: 'user.delete',
+      targetType: 'user',
+      targetId: id,
+      details: { username: target.username, roleCode: target.role_code },
+    });
+    return reply.code(204).send();
   });
 
   app.post('/api/admin/users/:id/password', { preHandler: requirePermission('users.manage') }, async (req, reply) => {
