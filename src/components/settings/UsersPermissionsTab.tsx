@@ -183,23 +183,32 @@ export const UsersPermissionsTab: React.FC = () => {
 
       {/* Tabla */}
       <div className="theme-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
+        <div>
+          <table className="w-full table-fixed text-[11px]">
+            <colgroup>
+              <col style={{ width: 'calc((100% - 128px) * 0.30)' }} />
+              <col style={{ width: 'calc((100% - 128px) * 0.13)' }} />
+              <col style={{ width: 'calc((100% - 128px) * 0.12)' }} />
+              <col style={{ width: 'calc((100% - 128px) * 0.18)' }} />
+              <col style={{ width: 'calc((100% - 128px) * 0.10)' }} />
+              <col style={{ width: 'calc((100% - 128px) * 0.17)' }} />
+              <col style={{ width: '128px' }} />
+            </colgroup>
             <thead>
               <tr className="text-left theme-text-muted font-mono uppercase tracking-wide theme-divider-b">
-                <th className="px-4 py-2.5 font-medium">Usuario</th>
-                <th className="px-4 py-2.5 font-medium">Rol</th>
-                <th className="px-4 py-2.5 font-medium">Permisos</th>
-                <th className="px-4 py-2.5 font-medium">Sitios</th>
-                <th className="px-4 py-2.5 font-medium">Estado</th>
-                <th className="px-4 py-2.5 font-medium">Último acceso</th>
-                <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
+                <th className="px-3 py-2.5 font-medium">Usuario</th>
+                <th className="px-3 py-2.5 font-medium">Rol</th>
+                <th className="px-3 py-2.5 font-medium">Permisos</th>
+                <th className="px-3 py-2.5 font-medium">Sitios</th>
+                <th className="px-3 py-2.5 font-medium">Estado</th>
+                <th className="px-3 py-2.5 font-medium">Último acceso</th>
+                <th className="px-2 py-2.5 font-medium text-right">Acción</th>
               </tr>
             </thead>
             <tbody>
               {loading && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center theme-text-muted">
+                  <td colSpan={7} className="px-3 py-8 text-center theme-text-muted">
                     <Loader2 className="w-4 h-4 animate-spin inline-block mr-2" />
                     Cargando usuarios...
                   </td>
@@ -207,7 +216,7 @@ export const UsersPermissionsTab: React.FC = () => {
               )}
               {!loading && filteredUsers.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center theme-text-muted">
+                  <td colSpan={7} className="px-3 py-8 text-center theme-text-muted">
                     No hay usuarios que coincidan con la búsqueda.
                   </td>
                 </tr>
@@ -217,8 +226,8 @@ export const UsersPermissionsTab: React.FC = () => {
                 const isBusy = busyUserId === user.id;
                 return (
                   <tr key={user.id} className="theme-divider-t align-top">
-                    <td className="px-4 py-3">
-                      <div className="font-semibold theme-text-primary flex items-center gap-1.5 flex-wrap">
+                    <td className="px-3 py-3 min-w-0">
+                      <div className="font-semibold theme-text-primary flex items-center gap-1.5 flex-wrap break-words [overflow-wrap:anywhere]">
                         {user.displayName}
                         {isSelf && (
                           <span className="text-[9px] font-mono px-1.5 py-0.5 theme-surface-subtle theme-text-muted">
@@ -231,44 +240,48 @@ export const UsersPermissionsTab: React.FC = () => {
                           </span>
                         )}
                       </div>
-                      <div className="font-mono theme-text-muted">
+                      <div className="font-mono theme-text-muted break-words [overflow-wrap:anywhere]">
                         {user.username}
-                        {user.email ? ' · ' + user.email : ''}
                       </div>
                       <div className="text-[10px] theme-text-muted mt-0.5">
                         {user.authProvider === 'ad' ? 'Directorio (AD)' : 'Clave local'}
                         {user.mustChangePassword ? ' · debe cambiar clave' : ''}
                       </div>
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="px-3 py-3">
                       <span
                         className={
-                          'px-2 py-0.5 text-[10px] font-mono uppercase tracking-wide ' +
+                          'inline-block max-w-full px-2 py-0.5 text-[10px] font-mono uppercase tracking-wide leading-tight break-words [overflow-wrap:anywhere] ' +
                           (user.role.isSuperadmin ? 'theme-pill-accent' : 'theme-surface-subtle theme-text-secondary')
                         }
                       >
                         {user.role.label}
                       </span>
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="px-3 py-3">
                       {user.role.isSuperadmin ? (
-                        <span className="theme-text-accent font-mono">Total (automático)</span>
+                        <span className="theme-text-accent font-mono break-words leading-tight">Total (automático)</span>
                       ) : (
-                        <span className="theme-text-secondary font-mono">{user.permissions.length} asignados</span>
+                        <span className="theme-text-secondary font-mono break-words leading-tight">
+                          {user.permissions.length} asignados
+                        </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="px-3 py-3 align-top">
                       {user.role.isSuperadmin ? (
                         <span className="theme-text-accent font-mono">Todos</span>
                       ) : user.sites.length === 0 ? (
                         <span className="theme-text-muted font-mono">Ninguno</span>
                       ) : (
-                        <span className="theme-text-secondary font-mono" title={user.sites.join(', ')}>
+                        <div
+                          className="line-clamp-3 break-words theme-text-secondary font-mono leading-snug"
+                          title={user.sites.join(', ')}
+                        >
                           {user.sites.join(', ')}
-                        </span>
+                        </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="px-3 py-3">
                       <span
                         className={
                           'inline-flex items-center gap-1 font-mono ' +
@@ -279,11 +292,11 @@ export const UsersPermissionsTab: React.FC = () => {
                         {user.isActive ? 'Activa' : 'Inactiva'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 font-mono theme-text-muted whitespace-nowrap">
+                    <td className="px-3 py-3 font-mono theme-text-muted leading-snug break-words">
                       {fmtDate(user.lastLoginAt)}
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-1.5">
+                    <td className="px-2 py-3">
+                      <div className="flex items-center justify-end gap-1 shrink-0 flex-nowrap">
                         <button
                           type="button"
                           onClick={() => {
