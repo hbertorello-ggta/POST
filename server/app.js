@@ -26,6 +26,7 @@ import {
 import { HttpError, createAccess } from './access.js';
 import { USERNAME_RE } from './bootstrap.js';
 import { createAssistant } from './assistant.js';
+import { AdUnavailableError, createAdClient } from './ad.js';
 
 const CODE_RE = /^[A-Z0-9]{2,5}$/;
 const CAT_RE = /^[a-z0-9_]{2,30}$/;
@@ -35,6 +36,7 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const CRITICALITY = new Set(['productive', 'support']);
 const flag = (v) => ['1', 'true', 'yes'].includes(String(v).toLowerCase());
 const ROLE_CODES = new Set(['admin', 'user']);
+const AUTH_PROVIDERS = new Set(['local', 'ad']);
 
 const SITE_COLS = 'code, name, location, active, sort_order';
 const CAT_COLS = 'code, label, icon, priority, rules, active, sort_order';
@@ -44,12 +46,13 @@ const USER_SELECT =
   'u.created_at, u.updated_at, r.label AS role_label, r.is_superadmin ' +
   'FROM users u JOIN roles r ON r.code = u.role_code';
 
-export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
+export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}) {
   if (!zabbix) throw new Error('buildApp requiere un cliente Zabbix');
   if (!config) throw new Error('buildApp requiere configuracion');
 
   const app = Fastify({ logger: logger ?? { level: process.env.LOG_LEVEL ?? 'info' } });
   const access = createAccess({ zabbix });
+  const adClient = ad ?? createAdClient(config.ad);
   const query = (text, params) => pool.query(text, params);
   const bad = (reply, msg, code = 400) => reply.code(code).send({ error: msg });
   const superadmin = (req) => Boolean(req.auth?.user.role.isSuperadmin);
@@ -96,6 +99,24 @@ export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
     let valid = false;
     if (user && user.is_active && user.auth_provider === 'local' && user.password_hash) {
       valid = await verifyPassword(password, user.password_hash);
+    } else if (user && user.is_active && user.auth_provider === 'ad') {
+      try {
+        valid = await adClient.authenticate(user.username, password);
+      } catch (err) {
+        const isUnavailable = err instanceof AdUnavailableError || err?.name === 'AdUnavailableError';
+        req.log?.error?.({ err }, 'Error al autenticar contra Active Directory');
+        await audit(pool, req, {
+          action: 'auth.login',
+          actorUsername: username,
+          targetType: 'user',
+          targetId: user.id,
+          success: false,
+          details: { reason: isUnavailable ? 'ad_unavailable' : 'ad_error', provider: 'ad' },
+        });
+        return reply.code(503).send({
+          error: 'No se pudo validar la cuenta con Active Directory. Intente nuevamente en unos momentos.',
+        });
+      }
     } else {
       await dummyVerify(password);
     }
@@ -681,12 +702,16 @@ export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
     const displayName = String(body.displayName ?? '').trim();
     const email = body.email ? String(body.email).trim() : null;
     const roleCode = String(body.roleCode ?? 'user');
+    const authProvider = body.authProvider !== undefined ? String(body.authProvider) : 'local';
     if (!USERNAME_RE.test(username)) return bad(reply, 'Usuario invalido (3-64 caracteres: A-Z a-z 0-9 . _ -)');
     if (!displayName) return bad(reply, 'El nombre visible es obligatorio');
     if (email && !EMAIL_RE.test(email)) return bad(reply, 'Email invalido');
     if (!ROLE_CODES.has(roleCode)) return bad(reply, 'Rol invalido');
-    const pwdError = validatePassword(body.password);
-    if (pwdError) return bad(reply, pwdError);
+    if (!AUTH_PROVIDERS.has(authProvider)) return bad(reply, 'Proveedor de autenticacion invalido');
+    if (authProvider === 'local') {
+      const pwdError = validatePassword(body.password);
+      if (pwdError) return bad(reply, pwdError);
+    }
     if (roleCode === 'admin' && !superadmin(req)) {
       return reply.code(403).send({ error: 'Solo un administrador puede crear otro administrador' });
     }
@@ -701,11 +726,11 @@ export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const hash = await hashPassword(body.password);
+      const hash = authProvider === 'local' ? await hashPassword(body.password) : null;
       const { rows } = await client.query(
-        'INSERT INTO users (username, display_name, email, password_hash, role_code, is_active) ' +
-          'VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-        [username, displayName, email || null, hash, roleCode, body.isActive !== false]
+        'INSERT INTO users (username, display_name, email, password_hash, auth_provider, role_code, is_active) ' +
+          'VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
+        [username, displayName, email || null, hash, authProvider, roleCode, body.isActive !== false]
       );
       created = rows[0];
       await client.query('COMMIT');
@@ -741,7 +766,7 @@ export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
       action: 'user.create',
       targetType: 'user',
       targetId: created.id,
-      details: { username, roleCode, permissions: perms.length, sites: sites.length },
+      details: { username, roleCode, authProvider, permissions: perms.length, sites: sites.length },
     });
     return reply.code(201).send(toPublicUser(user, perms, sites));
   });
@@ -781,22 +806,49 @@ export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
       is_active: body.isActive !== undefined ? Boolean(body.isActive) : target.is_active,
     };
     if (!next.display_name) return bad(reply, 'El nombre visible es obligatorio');
-    if ('authProvider' in body || 'externalId' in body) {
-      return bad(reply, 'El proveedor de identidad no se modifica desde esta pantalla');
+    if ('externalId' in body) {
+      return bad(reply, 'El identificador externo no se modifica desde esta pantalla');
+    }
+
+    let nextProvider = target.auth_provider;
+    let providerChanged = false;
+    let nextPasswordHash;
+    if (body.authProvider !== undefined) {
+      nextProvider = String(body.authProvider);
+      if (!AUTH_PROVIDERS.has(nextProvider)) return bad(reply, 'Proveedor de autenticacion invalido');
+      if (nextProvider !== target.auth_provider) {
+        if (self) return bad(reply, 'No puede cambiar su propio proveedor de autenticacion', 409);
+        providerChanged = true;
+        if (nextProvider === 'local') {
+          const pwdError = validatePassword(body.password);
+          if (pwdError) return bad(reply, pwdError);
+          nextPasswordHash = await hashPassword(body.password);
+        } else {
+          nextPasswordHash = null;
+        }
+      }
     }
 
     try {
-      await query(
-        'UPDATE users SET display_name = $2, email = $3, role_code = $4, is_active = $5, updated_at = now() WHERE id = $1',
-        [id, next.display_name, next.email, next.role_code, next.is_active]
-      );
+      if (providerChanged) {
+        await query(
+          'UPDATE users SET display_name = $2, email = $3, role_code = $4, is_active = $5, ' +
+            'auth_provider = $6, password_hash = $7, must_change_password = false, updated_at = now() WHERE id = $1',
+          [id, next.display_name, next.email, next.role_code, next.is_active, nextProvider, nextPasswordHash]
+        );
+      } else {
+        await query(
+          'UPDATE users SET display_name = $2, email = $3, role_code = $4, is_active = $5, updated_at = now() WHERE id = $1',
+          [id, next.display_name, next.email, next.role_code, next.is_active]
+        );
+      }
     } catch (e) {
       if (e.code === '23505') return reply.code(409).send({ error: 'El nombre de usuario ya existe' });
       if (e.code === 'P0001') return reply.code(409).send({ error: e.message });
       throw e;
     }
 
-    if (!next.is_active || next.role_code !== target.role_code) await destroyUserSessions(pool, id);
+    if (providerChanged || !next.is_active || next.role_code !== target.role_code) await destroyUserSessions(pool, id);
     await audit(pool, req, {
       action: next.is_active === false ? 'user.deactivate' : 'user.update',
       targetType: 'user',
@@ -804,8 +856,9 @@ export function buildApp({ pool = defaultPool, zabbix, config, logger } = {}) {
       details: {
         username: next.username,
         roleCode: next.role_code,
+        authProvider: nextProvider,
         isActive: next.is_active,
-        changed: ['displayName', 'email', 'roleCode', 'isActive'].filter((k) => k in body),
+        changed: ['displayName', 'email', 'roleCode', 'isActive', 'authProvider'].filter((k) => k in body),
       },
     });
     const user = await loadUser(id);

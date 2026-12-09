@@ -54,6 +54,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   const [email, setEmail] = useState(user?.email ?? '');
   const [roleCode, setRoleCode] = useState(user?.role.code ?? 'user');
   const [isActive, setIsActive] = useState(user?.isActive ?? true);
+  const [useAd, setUseAd] = useState(user?.authProvider === 'ad');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>(user?.permissions ?? []);
@@ -81,6 +82,8 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         : 'Su cuenta no tiene el permiso permissions.manage.';
 
   const roleLocked = !isSuperadminViewer || isSelf || targetIsSystem;
+  const initialIsAd = user?.authProvider === 'ad';
+  const needsLocalPassword = !useAd && (!isEdit || initialIsAd);
 
   const allSitesSelected = useMemo(
     () => sites.length > 0 && sites.every((s) => selectedSites.includes(s.code)),
@@ -93,7 +96,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
     }
     if (!displayName.trim()) return 'El nombre visible es obligatorio.';
     if (email.trim() && !EMAIL_RE.test(email.trim())) return 'El email no es válido.';
-    if (!isEdit) {
+    if (needsLocalPassword) {
       if (password.length < 10) return 'La clave debe tener al menos 10 caracteres.';
       if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
         return 'La clave debe combinar letras y números.';
@@ -125,15 +128,25 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           body: jsonBody({
             ...base,
             username: username.trim(),
-            password,
+            authProvider: useAd ? 'ad' : 'local',
+            ...(useAd ? {} : { password }),
             permissions: selectedPermissions,
             sites: selectedSites,
           }),
         });
       } else if (user) {
+        const providerChanged = useAd !== initialIsAd;
         await apiFetch('/api/admin/users/' + user.id, {
           method: 'PUT',
-          body: jsonBody(base),
+          body: jsonBody({
+            ...base,
+            ...(providerChanged
+              ? {
+                  authProvider: useAd ? 'ad' : 'local',
+                  ...(!useAd ? { password } : {}),
+                }
+              : {}),
+          }),
         });
         const before = [...user.permissions].sort().join('|');
         const after = [...selectedPermissions].sort().join('|');
@@ -253,59 +266,90 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                 </Field>
               </div>
 
-              {!isEdit && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <Field label="Clave inicial" hint="Mínimo 10 caracteres con letras y números.">
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="w-full theme-input px-3 py-2 text-sm"
-                      disabled={saving}
-                      autoComplete="new-password"
-                    />
-                  </Field>
-                  <Field label="Confirmar clave">
-                    <input
-                      type="password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      className="w-full theme-input px-3 py-2 text-sm"
-                      disabled={saving}
-                      autoComplete="new-password"
-                    />
-                  </Field>
-                </div>
-              )}
+              <div className="space-y-3">
+                <label className="flex items-start gap-2.5 text-xs theme-text-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={useAd}
+                    onChange={(e) => {
+                      setUseAd(e.target.checked);
+                      setError(null);
+                    }}
+                    disabled={saving || targetIsSystem || isSelf}
+                    className="mt-0.5 accent-[var(--accent-primary)]"
+                  />
+                  <span>
+                    <span className="font-semibold theme-text-primary">Active Directory</span>
+                    <span className="block text-[11px] theme-text-muted">
+                      Valida la clave contra el dominio <span className="font-mono">intranet.granjatresarroyos.com.ar</span> usando el mismo nombre de usuario.
+                      {isSelf && ' (No puede cambiar su propio proveedor de autenticación.)'}
+                    </span>
+                  </span>
+                </label>
 
-              {isEdit && user && (
-                <div className="space-y-2">
-                  <div className="text-[11px] font-mono uppercase tracking-widest font-semibold theme-text-secondary">
-                    Clave de acceso
+                {needsLocalPassword && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <Field label="Clave inicial" hint="Mínimo 10 caracteres con letras y números.">
+                      <input
+                        type="password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full theme-input px-3 py-2 text-sm"
+                        disabled={saving}
+                        autoComplete="new-password"
+                      />
+                    </Field>
+                    <Field label="Confirmar clave">
+                      <input
+                        type="password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        className="w-full theme-input px-3 py-2 text-sm"
+                        disabled={saving}
+                        autoComplete="new-password"
+                      />
+                    </Field>
                   </div>
-                  {user.authProvider === 'local' ? (
-                    <div className="theme-surface-subtle px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <p className="text-[11px] theme-text-muted leading-snug">
-                        Si el usuario olvidó su clave, defina una temporal. Se cerrarán sus sesiones activas.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setResettingPassword(true)}
-                        disabled={saving || targetIsSystem || !canManageUsers}
-                        className="theme-btn px-3 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        Forzar nueva clave
-                      </button>
+                )}
+
+                {!isEdit && useAd && (
+                  <div className="theme-surface-subtle px-3.5 py-2.5 text-[11px] leading-snug theme-text-muted flex items-center gap-2">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    No requiere clave local: el usuario iniciará sesión con su contraseña de Active Directory.
+                  </div>
+                )}
+
+                {isEdit && user && (
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-mono uppercase tracking-widest font-semibold theme-text-secondary">
+                      Clave de acceso
                     </div>
-                  ) : (
-                    <div className="theme-surface-subtle px-3.5 py-2.5 text-[11px] leading-snug theme-text-muted flex items-center gap-2">
-                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                      La clave se administra en el proveedor de identidad externo (AD).
-                    </div>
-                  )}
-                </div>
-              )}
+                    {!useAd && !initialIsAd ? (
+                      <div className="theme-surface-subtle px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p className="text-[11px] theme-text-muted leading-snug">
+                          Si el usuario olvidó su clave, defina una temporal. Se cerrarán sus sesiones activas.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setResettingPassword(true)}
+                          disabled={saving || targetIsSystem || !canManageUsers}
+                          className="theme-btn px-3 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          Forzar nueva clave
+                        </button>
+                      </div>
+                    ) : useAd ? (
+                      <div className="theme-surface-subtle px-3.5 py-2.5 text-[11px] leading-snug theme-text-muted flex items-center gap-2">
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                        {!initialIsAd
+                          ? 'Al guardar, la cuenta pasará a autenticarse contra Active Directory y se eliminará su clave local.'
+                          : 'La clave se administra en el proveedor de identidad externo (AD).'}
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              </div>
 
               <label className="flex items-center gap-2.5 text-xs theme-text-secondary cursor-pointer">
                 <input

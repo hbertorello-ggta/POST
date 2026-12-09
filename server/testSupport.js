@@ -78,7 +78,7 @@ function sqlIdent(name) {
  * el registro de permisos y devuelve la app Fastify lista para usar con inject.
  * El schema se elimina en close().
  */
-export async function createTestContext({ zabbix = createStubZabbix(), appConfig = {} } = {}) {
+export async function createTestContext({ zabbix = createStubZabbix(), ad, appConfig = {} } = {}) {
   const url = databaseUrl();
   if (!url) {
     throw new Error(
@@ -112,7 +112,7 @@ export async function createTestContext({ zabbix = createStubZabbix(), appConfig
     loginLockMinutes: 15,
     ...appConfig,
   };
-  const app = buildApp({ pool, zabbix, config, logger: false });
+  const app = buildApp({ pool, zabbix, ad, config, logger: false });
   await app.ready();
 
   /** Crea un usuario directamente en la base (sin pasar por la API). */

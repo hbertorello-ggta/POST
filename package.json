@@ -53,6 +53,7 @@
     "framer-motion": "^11.0.0",
     "html2canvas": "^1.4.1",
     "jspdf": "^2.5.1",
+    "ldapts": "^9.3.6",
     "lucide-react": "^0.363.0",
     "pg": "^8.23.1",
     "react": "^19.0.0",

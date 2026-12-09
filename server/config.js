@@ -17,6 +17,20 @@ export const config = {
   loginMaxAttempts: Number(process.env.LOGIN_MAX_ATTEMPTS ?? 5),
   loginWindowMinutes: Number(process.env.LOGIN_WINDOW_MINUTES ?? 15),
   loginLockMinutes: Number(process.env.LOGIN_LOCK_MINUTES ?? 15),
+  // Active Directory (LDAP)
+  ad: {
+    domain: process.env.AD_DOMAIN ?? 'intranet.granjatresarroyos.com.ar',
+    urls: String(
+      process.env.AD_URLS ??
+        'ldap://TUTTLE.intranet.granjatresarroyos.com.ar:389,ldap://DANIEL.intranet.granjatresarroyos.com.ar:389'
+    )
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean),
+    startTls: bool(process.env.AD_STARTTLS, false),
+    validateCerts: bool(process.env.AD_VALIDATE_CERTS, false),
+    timeoutMs: Number(process.env.AD_TIMEOUT_MS ?? 4000),
+  },
   // Asistente (chat con sesiones y shell en el servidor).
   assistant: {
     enabled: bool(process.env.CHAT_ENABLED, true),
