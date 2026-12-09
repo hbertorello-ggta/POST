@@ -739,11 +739,6 @@
     --font-display: 'IBM Plex Sans', system-ui, sans-serif;
   }
 
-  /* Modo Guardia nocturna */
-  html[data-mode="guard"] {
-    --border-color: rgba(239, 68, 68, 0.45);
-  }
-
   /* ==========================================================================
      TOPOLOGY 2.5D SCENE
      Todos los tokens se derivan del tema activo: el plano nunca tiene

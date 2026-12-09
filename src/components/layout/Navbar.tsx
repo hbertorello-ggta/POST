@@ -7,7 +7,6 @@ import {
   Search,
   Volume2,
   VolumeX,
-  ShieldAlert,
   LogOut,
   UserCircle,
 } from 'lucide-react';
@@ -33,8 +32,6 @@ interface NavbarProps {
   sites: Site[];
   onSelectDevice: (device: Device) => void;
   onSelectSite: (siteId: string) => void;
-  isGuardMode?: boolean;
-  onToggleGuardMode?: () => void;
   isSoundEnabled?: boolean;
   onToggleSound?: () => void;
   zabbixLive?: {
@@ -59,8 +56,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   sites,
   onSelectDevice,
   onSelectSite,
-  isGuardMode = false,
-  onToggleGuardMode,
   isSoundEnabled = true,
   onToggleSound,
   zabbixLive,
@@ -254,20 +249,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               <RefreshCw
                 className={`w-3 h-3 opacity-80 ${zabbixLive.isRefreshing ? 'animate-spin' : ''}`}
               />
-            </button>
-          )}
-
-          {/* MODO GUARDIA / SOLO PRODUCTIVOS TOGGLE */}
-          {onToggleGuardMode && (
-            <button
-              onClick={onToggleGuardMode}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold tracking-wide transition-all ${
-                isGuardMode ? 'theme-status-critical animate-pulse' : 'theme-btn'
-              }`}
-              title="Modo Guardia: Filtra y muestra EXCLUSIVAMENTE los fallos que afectan la producción fabril"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>{isGuardMode ? 'GUARDIA ACTIVA' : 'Solo Prod'}</span>
             </button>
           )}
 

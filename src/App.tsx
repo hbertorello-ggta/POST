@@ -197,7 +197,6 @@ export default function App() {
   const [fontOverride, setFontOverride] = useState<FontOverrideId>(() => readInitialFontOverride());
 
   // Business Rules & UX Modes
-  const [isGuardMode, setIsGuardMode] = useState<boolean>(false);
   const [isSoundEnabled, setIsSoundEnabled] = useState<boolean>(sound.isEnabled());
 
   // Modal & Drawer states
@@ -217,14 +216,10 @@ export default function App() {
   const supportAlertsCount = enabledIncidents.filter((i) => i.severity === 'warning').length;
 
   // Sound alert on initial mount if there are active productive incidents
+  // (removed - was causing loud alert on startup)
   useEffect(() => {
-    if (productiveCount > 0 && isSoundEnabled) {
-      const timer = setTimeout(() => {
-        sound.playCriticalAlarm();
-      }, 1200);
-      return () => clearTimeout(timer);
-    }
-  }, [productiveCount, isSoundEnabled]);
+    // No-op: sound alerts disabled to avoid loud startup noise
+  }, []);
 
   // Find current active objects
   const currentSite = allResolvableSites.find((s) => s.id === selectedSiteId);
@@ -351,28 +346,6 @@ export default function App() {
     setIsSoundEnabled(newState);
   };
 
-  const handleToggleGuardMode = () => {
-    const next = !isGuardMode;
-    setIsGuardMode(next);
-    if (next) {
-      sound.playWarningBeep();
-      document.documentElement.setAttribute('data-mode', 'guard');
-      try {
-        localStorage.setItem('post-mode', 'guard');
-      } catch {
-        // ignore
-      }
-    } else {
-      sound.playClick();
-      document.documentElement.removeAttribute('data-mode');
-      try {
-        localStorage.setItem('post-mode', 'full');
-      } catch {
-        // ignore
-      }
-    }
-  };
-
   // Direccion de la transicion: entrar a un nivel mas profundo = zoom in, volver = zoom out.
   const VIEW_DEPTH: Record<string, number> = {
     overview: 0,
@@ -394,11 +367,6 @@ export default function App() {
       : viewMode === 'global_area'
       ? `global_area-${selectedAreaId}`
       : viewMode;
-
-  // Filter configured sites if Guard Mode is active
-  const displayedSites = isGuardMode
-    ? visibleConfiguredSites.filter((s) => s.status === 'critical' || s.status === 'warning')
-    : visibleConfiguredSites;
 
   return (
     <div className="min-h-screen flex flex-col theme-app-shell">
@@ -428,8 +396,6 @@ export default function App() {
         sites={visibleConfiguredSites}
         onSelectDevice={handleOpenDeviceDetail}
         onSelectSite={handleSelectSite}
-        isGuardMode={isGuardMode}
-        onToggleGuardMode={handleToggleGuardMode}
         isSoundEnabled={isSoundEnabled}
         onToggleSound={handleToggleSound}
         zabbixLive={{
@@ -457,25 +423,6 @@ export default function App() {
           setSelectedCategoryId(undefined);
         }}
       />
-
-      {/* Guard Mode Alert Banner */}
-      {isGuardMode && (
-        <div
-          className="px-4 py-2.5 text-center text-xs font-mono flex items-center justify-center gap-3 theme-status-critical"
-          style={{ borderRadius: 0, borderLeft: 'none', borderRight: 'none', borderTop: 'none' }}
-        >
-          <span className="w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
-          <span>
-            <strong>MODO GUARDIA ACTIVO:</strong> Filtrando únicamente equipos e incidentes que detienen la producción fabril.
-          </span>
-          <button
-            onClick={handleToggleGuardMode}
-            className="underline font-semibold ml-2 hover:opacity-80"
-          >
-            Desactivar modo guardia
-          </button>
-        </div>
-      )}
 
       {/* Zabbix Offline / Error Banner */}
       {zabbix.error && (
@@ -553,7 +500,7 @@ export default function App() {
           >
             {viewMode === 'overview' && (
               <OverviewView
-                sites={displayedSites}
+                sites={visibleConfiguredSites}
                 functionalAreas={FUNCTIONAL_AREAS}
                 deviceCountsBySite={deviceCountsBySite}
                 onSelectSite={handleSelectSite}
@@ -680,3 +627,4 @@ export default function App() {
     </div>
   );
 }
+
