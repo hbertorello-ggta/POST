@@ -21,6 +21,13 @@ Detalles:
 - El `.env` del servidor no se sube ni se pisa; los secretos viven solo alla.
 - Base: PostgreSQL local `post` / usuario `post_user`.
 
+## Versiones
+
+Version en `package.json` + tag `vX.Y.Z`. Se publica con `pnpm release <patch|minor|major>`
+(commit, tag y push). Build sella `build-info.json`; `/api/health` devuelve
+`build: { version, commit, env }` y la sidebar lo muestra. QAS = local, PROD = Setebos.
+Detalle: `docs/VERSIONES.md`.
+
 ## Base URL para la API en el cliente
 
 Vite compila con `base: '/post/'` en produccion. Usa `apiUrl('/api/...')` de `src/lib/api.ts`

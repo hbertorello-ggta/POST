@@ -9,6 +9,7 @@ import {
 } from 'framer-motion';
 import { Bot, Palette, Settings } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { buildLabel } from '../../lib/build-info';
 
 /**
  * Icono Lucide `square-arrow-right-enter` (SVG inline compatible con lucide-react@0.363.0).
@@ -617,10 +618,27 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
                   >
                     {sidebarUser.name}
                   </span>
+                  <span
+                    className="block text-[10px] mt-1"
+                    style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}
+                  >
+                    {buildLabel}
+                  </span>
                 </motion.span>
               )}
             </AnimatePresence>
           </motion.a>
+
+          {/* Version desplegada: v1.0.0 · commit · prod|qas */}
+          {isExpanded && (
+            <div
+              className="px-3 mt-1.5 truncate text-[10px] tracking-[0.3px]"
+              style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}
+              title={'Build ' + buildLabel}
+            >
+              {buildLabel}
+            </div>
+          )}
         </div>
       </motion.aside>
     </div>

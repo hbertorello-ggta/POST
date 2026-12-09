@@ -4,10 +4,12 @@
 //   node setebos/sync.mjs --skip-install # no corre pnpm install
 //   node setebos/sync.mjs --skip-build   # solo sube archivos y reinicia
 //   node setebos/sync.mjs --dry-run      # muestra el plan sin tocar nada
+// Sella POST_ENV=prod + version/commit y verifica que /api/health reporte lo mismo.
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { run, mustRun, uploadDir, quote, HOST } from './lib.mjs';
+import { computeBuildInfo } from '../scripts/build-info.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REMOTE = process.env.SETEBOS_REMOTE_DIR || '/var/www/post';
@@ -86,6 +88,11 @@ if (!noGit) {
   }
 }
 
+// Version que queda sellada en el build de produccion.
+const build = computeBuildInfo({ env: 'prod' });
+const stamp = 'POST_ENV=prod POST_VERSION=' + quote(build.version) + ' POST_COMMIT=' + quote(build.commit);
+step('Version a publicar: v' + build.version + ' (' + build.commit + ')');
+
 step('Subiendo codigo (sin node_modules, dist ni .env)');
 if (dryRun) {
   console.log('  DRY RUN: subiria ' + ROOT + ' -> ' + REMOTE);
@@ -107,7 +114,7 @@ if (dryRun) {
 }
 
 step('Recompilando en el servidor');
-const remote = ['set -e', NODE_PATH, 'cd ' + REMOTE, ...commands].join('\n');
+const remote = ['set -e', NODE_PATH, 'export ' + stamp, 'cd ' + REMOTE, ...commands].join('\n');
 const build = await run('bash -s', { input: remote });
 const tail = (build.stdout + build.stderr).trim().split('\n').slice(-25).join('\n');
 console.log(tail.split('\n').map((line) => '  ' + line).join('\n'));
@@ -116,12 +123,28 @@ if (build.code !== 0) {
   process.exit(build.code || 1);
 }
 
-step('Verificando');
+step('Verificando version en produccion');
 const health = await run('curl -sk -m 10 -w "\\n%{http_code}" ' + HEALTH);
-console.log('  ' + health.stdout.trim());
-if (!/\n200$/.test(health.stdout.trim())) {
+const healthRaw = health.stdout.trim();
+console.log('  ' + healthRaw);
+const cut = healthRaw.lastIndexOf('\n');
+const body = cut === -1 ? healthRaw : healthRaw.slice(0, cut);
+const code = cut === -1 ? '' : healthRaw.slice(cut + 1).trim();
+if (code !== '200') {
   console.error('  La API no responde 200. Revisa: journalctl -u ' + SERVICE + ' -n 40 --no-pager');
   process.exit(1);
+}
+
+let reported = null;
+try { reported = JSON.parse(body).build ?? null; } catch { /* respuesta no JSON */ }
+if (!reported) {
+  console.warn('  Sin datos de build en /api/health: puede ser una version vieja del servidor.');
+} else if (reported.version !== build.version || (reported.commit !== 'unknown' && reported.commit !== build.commit)) {
+  console.error('  Version publicada ' + reported.version + ' (' + reported.commit + ') no coincide con la local ' +
+    build.version + ' (' + build.commit + ').');
+  process.exit(1);
+} else {
+  console.log('  Confirmado: v' + reported.version + ' (' + reported.commit + ') en ' + reported.env);
 }
 
 const logs = await run('journalctl -u ' + SERVICE + ' -n 5 --no-pager -o cat');

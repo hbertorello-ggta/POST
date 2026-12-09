@@ -27,6 +27,7 @@ import { HttpError, createAccess } from './access.js';
 import { USERNAME_RE } from './bootstrap.js';
 import { createAssistant } from './assistant.js';
 import { AdUnavailableError, createAdClient } from './ad.js';
+import { loadBuildInfo } from './build-info.js';
 
 const CODE_RE = /^[A-Z0-9]{2,5}$/;
 const CAT_RE = /^[a-z0-9_]{2,30}$/;
@@ -200,7 +201,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
 
   // ---- Salud (publica) ----
   app.get('/api/health', async () => {
-    const out = { ok: true, db: false, zabbix: { configured: zabbix.configured } };
+    const out = { ok: true, build: loadBuildInfo(), db: false, zabbix: { configured: zabbix.configured } };
     try { await query('SELECT 1'); out.db = true; } catch (e) { out.ok = false; out.dbError = e.message; }
     if (zabbix.configured) {
       try {
