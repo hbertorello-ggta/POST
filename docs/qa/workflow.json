@@ -1,0 +1,13 @@
+﻿{
+  "workflow": [
+    {"id": "cimientos-router", "description": "Chat 1: Router y diálogos básicos", "files": ["src/App.tsx", "src/lib/route.ts", "src/components/ui/Dialog.tsx", "src/components/layout/GlassSidebar.tsx", "src/components/floating/FloatingWindowManager.tsx"], "effort": "high"},
+    {"id": "verdad-datos", "description": "Chat 2: Coherencia de datos", "files": ["server/zabbixData.js", "server/zabbixData.test.js", "src/components/overview/OverviewView.tsx", "src/components/topology/NetworkTopologyView.tsx", "src/components/site/SiteDetailView.tsx"], "effort": "high"},
+    {"id": "listas-busqueda", "description": "Chat 3: Listas y búsqueda", "files": ["src/components/incident/IncidentCorrelationDrawer.tsx", "src/components/navbar/Navbar.tsx", "src/components/device/DeviceDetailModal.tsx", "src/components/settings/MonitoringScopeTab.tsx"], "effort": "high"},
+    {"id": "copy-pulido", "description": "Chat 4: Copy y UI", "files": ["src/components/auth/LoginForm.tsx", "src/components/layout/Navbar.tsx", "src/components/themes/ThemesView.tsx", "src/components/incident/IncidentCorrelationDrawer.tsx"], "effort": "medium"},
+    {"id": "permisos-asistente", "description": "Chat 5: Asistente y permisos", "files": ["src/components/layout/GlassSidebar.tsx", "src/App.tsx", "src/components/settings/SettingsView.tsx", "server/app.js"], "effort": "high"},
+    {"id": "features", "description": "Chat 6: Funcionalidades completas", "files": ["src/app/hostname.ts", "src/components/site/SiteDetailView.tsx", "src/components/incident/EventList.tsx", "src/components/metrics/MetricSelector.tsx", "src/lib/date.ts"], "effort": "high"}
+  ],
+  "mergeStrategy": "sequential", 
+  "verify": true,
+  "verifyScript": "pnpm build && pnpm test"
+}

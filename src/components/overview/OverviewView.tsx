@@ -9,8 +9,9 @@ import {
   AlertCircle,
   Settings,
 } from 'lucide-react';
-import { Site, FunctionalArea, FunctionalAreaId } from '../../types/monitoring';
+import { Site, FunctionalArea, FunctionalAreaId, OperationalStatus } from '../../types/monitoring';
 import { StatusBadge } from '../common/StatusBadge';
+import { formatAvailability } from '../../lib/utils';
 
 interface OverviewViewProps {
   sites: Site[];
@@ -19,6 +20,8 @@ interface OverviewViewProps {
   onSelectSite: (siteId: string) => void;
   onSelectGlobalArea: (areaId: FunctionalAreaId) => void;
   onOpenSettings?: () => void;
+  // A-06: sites need device counts for weighted availability
+  globalDeviceCountsBySite?: Record<string, number>;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
@@ -28,15 +31,33 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onSelectSite,
   onSelectGlobalArea,
   onOpenSettings,
+  globalDeviceCountsBySite, // A-06: device counts for weighted availability
 }) => {
   const globalNavAreas = functionalAreas.filter((a) => a.id !== 'infraestructura');
 
   const totalSites = sites.length;
   const normalSites = sites.filter((s) => s.status === 'normal').length;
-  const globalAvailability =
-    totalSites > 0
-      ? (sites.reduce((acc, s) => acc + s.availability, 0) / totalSites).toFixed(2)
-      : '0.00';
+  const warningSites = sites.filter((s) => s.status === 'warning').length;
+
+  // A-06: Global availability = Σ(operational hosts) / Σ(total hosts), weighted by site device counts
+  const totalDevicesGlobal = sites.reduce((acc, s) => acc + (s.deviceCount || 0), 0);
+  const totalOperationalGlobal = sites.reduce((acc, s) => acc + (s.operationalCount || 0), 0);
+
+  const globalAvailNum =
+    totalDevicesGlobal > 0
+      ? (totalOperationalGlobal / totalDevicesGlobal * 100)
+      : 0;
+
+  const globalStatus: OperationalStatus =
+    totalDevicesGlobal === 0
+      ? 'unknown'
+      : warningSites > 0
+      ? 'warning'
+      : normalSites === totalSites
+      ? 'normal'
+      : 'critical';
+
+  const globalAvailability = formatAvailability(globalAvailNum, globalStatus, totalDevicesGlobal);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-10">
@@ -72,7 +93,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               Disponibilidad Red
             </div>
             <div className="text-base font-bold theme-text-primary font-mono">
-              {globalAvailability}%
+              {globalAvailability}
             </div>
           </div>
           <div
@@ -96,9 +117,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <Building2 className="w-4 h-4 theme-text-accent" />
-            <h2 className="text-sm font-semibold uppercase tracking-wider theme-text-secondary font-mono">
-              Sitios Operativos ({sites.length})
-            </h2>
+            <div>
+              <h2 className="text-sm font-semibold uppercase tracking-wider theme-text-secondary font-mono">
+                Sitios Monitoreados ({totalSites})
+              </h2>
+              {totalSites > 0 && (
+                <div className="text-xs theme-text-muted font-mono">
+                  Sitios operativos: {normalSites}/{totalSites}
+                </div>
+              )}
+            </div>
           </div>
           <span className="text-xs theme-text-muted font-normal">
             Selecciona un sitio para acceder al desglose de infraestructura y áreas
@@ -202,7 +230,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                             : 'var(--status-ok-text)',
                         }}
                       >
-                        {site.availability.toFixed(2)}%
+                        {formatAvailability(site.availability, site.status, site.deviceCount)}
                       </span>
                       {deviceCountsBySite && deviceCountsBySite[site.id] !== undefined && (
                         <span className="text-[10px] theme-text-muted">

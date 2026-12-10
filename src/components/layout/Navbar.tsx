@@ -64,23 +64,35 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
-  // Filtered search results
-  const filteredDevices =
-    searchQuery.trim().length > 1
-      ? devices
-          .filter(
-            (d) =>
-              d.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-              d.ip.toLowerCase().includes(searchQuery.toLowerCase()) ||
-              d.model.toLowerCase().includes(searchQuery.toLowerCase())
-          )
-          .slice(0, 6)
-      : [];
+  // Busqueda global: coincidencia exacta primero, luego prefijo, luego subcadena.
+  const q = searchQuery.trim().toLowerCase();
+  const hasQuery = q.length > 1;
+  const rankDevice = (d: Device): number => {
+    const name = d.name.toLowerCase();
+    const ip = d.ip.toLowerCase();
+    if (name === q || ip === q) return 0;
+    if (name.startsWith(q) || ip.startsWith(q)) return 1;
+    return 2;
+  };
 
-  const filteredSites =
-    searchQuery.trim().length > 1
-      ? sites.filter((s) => s.name.toLowerCase().includes(searchQuery.toLowerCase()))
-      : [];
+  // Filtered search results
+  const filteredDevices = hasQuery
+    ? devices
+        .filter(
+          (d) =>
+            d.name.toLowerCase().includes(q) ||
+            d.ip.toLowerCase().includes(q) ||
+            d.model.toLowerCase().includes(q)
+        )
+        .sort((a, b) => rankDevice(a) - rankDevice(b))
+        .slice(0, 6)
+    : [];
+
+  const filteredSites = hasQuery
+    ? sites.filter((s) => s.name.toLowerCase().includes(q))
+    : [];
+
+  const noResults = hasQuery && filteredDevices.length === 0 && filteredSites.length === 0;
 
   return (
     <header className="sticky top-0 z-40 w-full theme-topbar">
@@ -146,7 +158,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* Autocomplete Dropdown */}
-          {isSearchOpen && (filteredDevices.length > 0 || filteredSites.length > 0) && (
+          {isSearchOpen && (noResults || filteredDevices.length > 0 || filteredSites.length > 0) && (
             <div className="absolute top-full left-0 right-0 mt-1.5 theme-card-elevated p-2 z-50 max-h-80 overflow-y-auto">
               {filteredSites.length > 0 && (
                 <div className="mb-2">
@@ -168,6 +180,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <span className="text-[11px] theme-text-muted">{site.location}</span>
                     </button>
                   ))}
+                </div>
+              )}
+
+              {noResults && (
+                <div className="px-2 py-1.5 text-xs theme-text-muted text-center font-mono">
+                  No coincidencias
                 </div>
               )}
 

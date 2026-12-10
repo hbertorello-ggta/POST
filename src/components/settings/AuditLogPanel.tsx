@@ -31,17 +31,43 @@ const ACTION_LABELS: Record<string, string> = {
   'user.create': 'Alta de usuario',
   'user.update': 'Edición de usuario',
   'user.deactivate': 'Baja de usuario',
+  'user.delete': 'Eliminación de usuario',
   'user.password_reset': 'Reset de clave',
   'user.permissions_update': 'Cambio de permisos',
+  'user.site_access_update': 'Cambio de sitios',
   'user.sites_update': 'Cambio de sitios',
   'topology.update': 'Topología modificada',
   'topology.reset': 'Topología restablecida',
   'site.create': 'Sitio creado',
   'site.update': 'Sitio editado',
   'site.delete': 'Sitio eliminado',
+  'chat.session_delete': 'Sesión de asistente eliminada',
+  'monitoring.config_update': 'Configuración de monitoreo actualizada',
 };
 
-const actionLabel = (action: string): string => ACTION_LABELS[action] ?? action;
+const actionLabel = (action: string): string =>
+  ACTION_LABELS[action] ?? action.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+// B-08: objetivo legible — usa el nombre guardado en details (username/name/title) en vez del id crudo.
+const TARGET_TYPE_LABELS: Record<string, string> = {
+  user: 'Usuario',
+  site: 'Sitio',
+  chat_session: 'Sesión de asistente',
+  host: 'Host',
+  group: 'Grupo',
+};
+
+const targetLabel = (entry: AuditEntry): string => {
+  if (!entry.target_type) return entry.site_code ?? '—';
+  const typeLabel = TARGET_TYPE_LABELS[entry.target_type] ?? entry.target_type;
+  const details = entry.details ?? {};
+  const name =
+    (typeof details.username === 'string' && details.username) ||
+    (typeof details.name === 'string' && details.name) ||
+    (typeof details.title === 'string' && details.title) ||
+    entry.target_id;
+  return name ? typeLabel + ': ' + name : typeLabel;
+};
 
 export const AuditLogPanel: React.FC = () => {
   const [entries, setEntries] = useState<AuditEntry[]>([]);
@@ -117,16 +143,16 @@ export const AuditLogPanel: React.FC = () => {
                   {fmtDate(entry.created_at)}
                 </td>
                 <td className="px-4 py-2 theme-text-primary whitespace-nowrap">
-                  {entry.actor_username ?? '\u2014'}
+                  {entry.actor_username ?? '—'}
                 </td>
                 <td className="px-4 py-2 theme-text-secondary whitespace-nowrap">
                   {actionLabel(entry.action)}
                 </td>
                 <td className="px-4 py-2 theme-text-muted">
-                  {entry.target_type ? entry.target_type + ':' + (entry.target_id ?? '') : entry.site_code ?? '\u2014'}
+                  {targetLabel(entry)}
                 </td>
                 <td className="px-4 py-2 font-mono theme-text-muted whitespace-nowrap">
-                  {entry.ip ?? '\u2014'}
+                  {entry.ip ?? '—'}
                 </td>
                 <td className="px-4 py-2 whitespace-nowrap">
                   <span className={entry.success ? 'theme-text-accent' : 'theme-status-critical'}>

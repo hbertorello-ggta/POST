@@ -26,6 +26,55 @@ import {
   Filter,
 } from 'lucide-react';
 
+// B-05: Veeam genera un par de alarmas por cada job fallido (job + session). Unificamos en un solo item.
+interface VeeamEventLike {
+  id: string;
+  message: string;
+}
+
+const extractVeeamRef = (message: string): { kind: 'job' | 'session'; ref: string } | null => {
+  const m = message.match(/\b(job|session)\b[\s:]*["']?([^"'\n]+)["']?/i);
+  if (!m) return null;
+  const kind = m[1].toLowerCase() as 'job' | 'session';
+  const ref = m[2].trim();
+  return ref ? { kind, ref: ref.toLowerCase() } : null;
+};
+
+const dedupeVeeamEvents = <T extends VeeamEventLike>(events: T[]): (T & { veeamRelated?: string })[] => {
+  const byRef = new Map<string, T[]>();
+  for (const ev of events) {
+    const veeam = extractVeeamRef(ev.message);
+    if (!veeam) continue;
+    const list = byRef.get(veeam.ref) ?? [];
+    list.push(ev);
+    byRef.set(veeam.ref, list);
+  }
+
+  const seenMerged = new Set<string>();
+  const out: (T & { veeamRelated?: string })[] = [];
+  for (const ev of events) {
+    if (seenMerged.has(ev.id)) continue;
+    const veeam = extractVeeamRef(ev.message);
+    if (veeam) {
+      const pair = byRef.get(veeam.ref) ?? [];
+      // Preferimos el mensaje del job como principal; la session queda como detalle.
+      const job = pair.find((p) => extractVeeamRef(p.message)?.kind === 'job');
+      const other = pair.filter((p) => p.id !== (job ?? ev).id);
+      const main = job ?? ev;
+      seenMerged.add(main.id);
+      for (const o of other) seenMerged.add(o.id);
+      out.push({
+        ...main,
+        veeamRelated:
+          main.id !== ev.id ? ev.message : other.length > 0 ? other[0].message : undefined,
+      });
+      continue;
+    }
+    out.push({ ...ev });
+  }
+  return out;
+};
+
 interface IncidentCorrelationDrawerProps {
   isOpen: boolean;
   onClose: () => void;
@@ -52,11 +101,11 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
       ? incidents
       : incidents.filter((inc) => inc.siteId === selectedSiteFilter);
 
-  // All active device events for the all_events tab
+  // All active device events for the all_events tab (con dedup Veeam job/session)
   const allEvents = devices
     .filter((d) => selectedSiteFilter === 'all' || d.siteId === selectedSiteFilter)
     .flatMap((d) =>
-      d.events.map((ev) => ({
+      dedupeVeeamEvents(d.events).map((ev) => ({
         ...ev,
         device: d,
         site: sites.find((s) => s.id === d.siteId),
@@ -358,6 +407,11 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
                       </span>
                     </div>
                     <p className="text-slate-200">{ev.message}</p>
+                    {ev.veeamRelated && (
+                      <p className="text-[10px] text-slate-400 font-mono">
+                        Detalle sesión: {ev.veeamRelated}
+                      </p>
+                    )}
                     <div className="text-[10px] text-slate-400 font-mono">
                       {ev.timestamp} · Duración: {ev.duration}
                     </div>

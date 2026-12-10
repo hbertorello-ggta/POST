@@ -559,12 +559,24 @@ export async function fetchLiveDashboard(zabbix, { dbSites = [], categories = []
     const areasSet = new Set(['infraestructura']);
     for (const d of siteDevs) areasSet.add(d.areaId);
 
+    // A-08: Regla crítica si disponibilidad < 80% o host core caído
+    // Un "host core" es un dispositivo con criticalidad 'productive' o tipo 'server'/'switch' con role 'core'
+    const hasCoreDown = siteDevs.some(
+      (d) =>
+        d.criticality === 'productive' ||
+        d.type === 'server' ||
+        (d.type === 'switch' && d.status === 'critical')
+    );
     const hasCrit = siteDevs.some((d) => d.status === 'critical');
     const hasWarn = siteDevs.some((d) => d.status === 'warning');
+    const totalHosts = siteDevs.filter((d) => d.enabled !== false).length;
+    const operationalHosts = siteDevs.filter((d) => d.enabled !== false && d.availability > 0.01).length;
+    
     const avgAvail =
-      siteDevs.length > 0
-        ? Number((siteDevs.reduce((acc, d) => acc + d.availability, 0) / siteDevs.length).toFixed(2))
+      totalHosts > 0
+        ? Number((operationalHosts / totalHosts * 100).toFixed(2))
         : 100;
+    const isCriticalAvail = avgAvail < 80;
 
     const activeAlerts = siteDevs.reduce((acc, d) => acc + d.events.length, 0);
 
@@ -573,8 +585,17 @@ export async function fetchLiveDashboard(zabbix, { dbSites = [], categories = []
       name: s.name,
       fullName: s.name,
       location: s.location || `Sitio ${code}`,
-      status: siteDevs.length === 0 ? 'unknown' : hasCrit ? 'critical' : hasWarn ? 'warning' : 'normal',
+      status:
+        siteDevs.length === 0
+          ? 'unknown'
+          : hasCrit || hasCoreDown || isCriticalAvail
+          ? 'critical'
+          : hasWarn
+          ? 'warning'
+          : 'normal',
       availability: avgAvail,
+      deviceCount: totalHosts, // A-06: total devices for weighted calculation
+      operationalCount: operationalHosts, // A-06: operational devices count
       lastUpdate: formatClockIso(nowSec),
       activeIncidentsCount: activeAlerts,
       implementedAreas: Array.from(areasSet),
@@ -735,9 +756,15 @@ export async function fetchHostDetailTelemetry(zabbix, hostid) {
     if (!m || m[3]) continue;
     const [, kind, ifaceKey] = m;
     const labelMatch = it.name.match(/^Interface\s+([^:]+):/i);
+    // El nombre puede venir como "eth0 ()" cuando la interfaz no tiene alias: limpiar parentesis vacios.
+    const rawLabel = labelMatch ? labelMatch[1].trim() : ifaceKey;
+    const portName = rawLabel.replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim() || ifaceKey;
+    // Descripcion = contenido de parentesis con texto (alias de interfaz), solo si existe.
+    const descMatch = rawLabel.match(/\(([^)]+)\)/);
     const entry = ifMap.get(ifaceKey) ?? {
       id: ifMap.size + 1,
-      name: labelMatch ? labelMatch[1].trim() : ifaceKey,
+      name: portName,
+      description: descMatch && descMatch[1].trim() ? descMatch[1].trim() : undefined,
       status: 'up',
       speed: '1 Gbps',
       vlan: 1,

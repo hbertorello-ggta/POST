@@ -353,6 +353,8 @@ export function buildConfiguredSitesList(
           location: `Tag Zabbix · sitio=${code}`,
           status: 'normal',
           availability: 100.0,
+          deviceCount: 0,
+          operationalCount: 0,
           lastUpdate: 'Sincronizado',
           activeIncidentsCount: 0,
           implementedAreas: ['infraestructura'],
@@ -399,6 +401,8 @@ export function buildConfiguredSitesList(
           ...baseSite,
           availability: avgAvailability,
           status: hasCritical ? 'critical' : hasWarning ? 'warning' : 'normal',
+          deviceCount: totalKnownSiteDevices.length,
+          operationalCount: activeSiteDevices.filter((d) => d.availability > 0.01).length,
           activeIncidentsCount: activeIncidents,
         });
         continue;

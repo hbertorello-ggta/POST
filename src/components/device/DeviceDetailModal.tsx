@@ -67,6 +67,7 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
 }) => {
   const [selectedPeriod, setSelectedPeriod] = useState<MetricPeriod>('24h');
   const [selectedItemId, setSelectedItemId] = useState<string>('');
+  const [metricSearch, setMetricSearch] = useState<string>('');
   const [itemsViewMode, setItemsViewMode] = useState<'selected' | 'all'>('selected');
   const [liveDetail, setLiveDetail] = useState<HostTelemetryResponse | null>(null);
   const [historyData, setHistoryData] = useState<HostHistoryResponse | null>(null);
@@ -206,6 +207,36 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
       .map((c) => c.item)
       .filter((it) => it.valueType === 0 || it.valueType === 3);
   }, [selectedModalItems, classifiedModalItems]);
+
+  // B-04: métricas del selector agrupadas por bloque y filtradas por buscador
+  const BLOCK_LABELS: Record<string, string> = {
+    custom: 'Custom / Específico',
+    core: 'Métricas principales',
+    services: 'Servicios y aplicaciones',
+    technical: 'Métricas técnicas',
+  };
+
+  const groupedMetricItems = useMemo(() => {
+    const byId = new Map(classifiedModalItems.map((c) => [c.item.itemid, c.classification.block]));
+    const needle = metricSearch.trim().toLowerCase();
+    const filtered = numericItems.filter(
+      (it) =>
+        needle.length === 0 ||
+        it.name.toLowerCase().includes(needle) ||
+        it.key.toLowerCase().includes(needle)
+    );
+    const groups = new Map<string, typeof numericItems>();
+    for (const it of filtered) {
+      const block = byId.get(it.itemid) ?? 'technical';
+      const list = groups.get(block) ?? [];
+      list.push(it);
+      groups.set(block, list);
+    }
+    const order: string[] = ['custom', 'core', 'services', 'technical'];
+    return order
+      .filter((b) => groups.has(b))
+      .map((b) => ({ block: b, label: BLOCK_LABELS[b], items: groups.get(b)! }));
+  }, [numericItems, classifiedModalItems, metricSearch]);
   const chartData = historyData?.points ?? [];
 
   // El modal crece desde donde se hizo click y vuelve hacia ahi al cerrar.
@@ -355,7 +386,12 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span className={`w-2 h-2 rounded-full shrink-0 ${port.status === 'up' ? 'bg-emerald-400' : 'bg-slate-600'}`} />
-                          <span className="text-slate-200 truncate">{port.name}</span>
+                          <div className="min-w-0">
+                            <div className="text-slate-200 truncate">{port.name}</div>
+                            {port.description ? (
+                              <div className="text-[10px] text-slate-500 truncate">{port.description}</div>
+                            ) : null}
+                          </div>
                         </div>
                         <span className="text-cyan-400 shrink-0 ml-2">
                           ↓ {port.trafficInMbps} / ↑ {port.trafficOutMbps} Mbps
@@ -612,19 +648,37 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
 
               <div className="flex flex-wrap items-center gap-2">
                 {numericItems.length > 1 && (
-                  <select
-                    value={selectedItemId}
-                    onChange={(e) => setSelectedItemId(e.target.value)}
-                    className="bg-slate-950/90 border border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-200 max-w-[200px]"
-                    title="Elegir métrica de Zabbix a graficar"
-                  >
-                    <option value="">Métrica automática</option>
-                    {numericItems.map((it) => (
-                      <option key={it.itemid} value={it.itemid}>
-                        {it.name} ({it.value}{it.units ? ` ${it.units}` : ''})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex flex-col gap-1">
+                    <input
+                      type="text"
+                      value={metricSearch}
+                      onChange={(e) => setMetricSearch(e.target.value)}
+                      placeholder="Buscar métrica..."
+                      className="bg-slate-950/90 border border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-200 w-[200px] focus:outline-none focus:border-cyan-600"
+                    />
+                    <select
+                      value={selectedItemId}
+                      onChange={(e) => setSelectedItemId(e.target.value)}
+                      className="bg-slate-950/90 border border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-200 max-w-[200px]"
+                      title="Elegir métrica de Zabbix a graficar"
+                    >
+                      <option value="">Métrica automática</option>
+                      {groupedMetricItems.length === 0 && (
+                        <option value="" disabled>
+                          Sin coincidencias
+                        </option>
+                      )}
+                      {groupedMetricItems.map((group) => (
+                        <optgroup key={group.block} label={group.label}>
+                          {group.items.map((it) => (
+                            <option key={it.itemid} value={it.itemid}>
+                              {it.name} ({it.value}{it.units ? ` ${it.units}` : ''})
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </div>
                 )}
 
                 {/* Period Selector (1h, 6h, 24h, 7d, 30d) */}

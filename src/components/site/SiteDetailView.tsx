@@ -8,6 +8,7 @@ import {
 } from '../../types/monitoring';
 import { filterDevices } from '../../utils/monitoringLogic';
 import { StatusBadge } from '../common/StatusBadge';
+import { formatAvailability } from '../../lib/utils';
 import { DeviceIcon } from '../common/DeviceIcon';
 import {
   Cpu,
@@ -128,15 +129,10 @@ export const SiteDetailView: React.FC<SiteDetailViewProps> = ({
             <span
               className="font-bold"
               style={{
-                color:
-                  site.status === 'critical'
-                    ? 'var(--status-crit-text)'
-                    : site.status === 'warning'
-                    ? 'var(--status-warn-text)'
-                    : 'var(--status-ok-text)',
+                color: site.status === 'critical' ? 'var(--status-crit-text)' : site.status === 'warning' ? 'var(--status-warn-text)' : 'var(--status-ok-text)',
               }}
             >
-              {site.availability.toFixed(2)}%
+              {formatAvailability(site.availability, site.status, site.deviceCount)}
             </span>
           </div>
 
@@ -330,12 +326,14 @@ export const SiteDetailView: React.FC<SiteDetailViewProps> = ({
                             <h3
                               onClick={() => onSelectDevice(device)}
                               className="text-xs font-bold font-mono theme-text-primary hover:theme-text-accent transition-colors cursor-pointer"
-                              title="Ver métricas técnicas completas"
+                              title={`${device.name} — ver métricas técnicas completas`}
                             >
                               {device.name}
                             </h3>
-                            <div className="text-[11px] theme-text-muted font-mono truncate max-w-[160px]">
-                              {device.ip}
+                            <div className="truncate max-w-[160px]">
+                              <span className="text-[11px] theme-text-muted font-mono" title={device.ip}>
+                                {device.ip}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -353,11 +351,19 @@ export const SiteDetailView: React.FC<SiteDetailViewProps> = ({
                             Up: {device.telemetry.uptimeDays}d
                           </span>
                         )}
-                        {device.telemetry.pingLatencyMs !== undefined && (
-                          <span className="px-1.5 py-0.5 theme-surface-subtle theme-text-muted">
-                            Ping: {device.telemetry.pingLatencyMs}ms
-                          </span>
-                        )}
+                        {device.status === 'critical' ? (
+                        <span className="px-1.5 py-0.5 theme-surface-subtle" style={{ color: 'var(--status-crit-text)' }}>
+                          Ping: —
+                        </span>
+                      ) : device.telemetry.pingLatencyMs !== undefined ? (
+                        <span className="px-1.5 py-0.5 theme-surface-subtle theme-text-muted">
+                          Ping: {device.telemetry.pingLatencyMs}ms
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 theme-surface-subtle theme-text-muted">
+                          Ping: —
+                        </span>
+                      )}
                         {device.telemetry.cpuUsagePercent !== undefined && (
                           <span className="px-1.5 py-0.5 theme-surface-subtle theme-text-muted">
                             CPU: {device.telemetry.cpuUsagePercent}%
@@ -391,7 +397,7 @@ export const SiteDetailView: React.FC<SiteDetailViewProps> = ({
 
                     <div className="pt-2.5 theme-divider-t flex items-center justify-between text-xs font-mono">
                       <span className="theme-text-muted text-[11px]">
-                        Disp: <strong className="theme-text-primary">{device.availability}%</strong>
+                        Disp: <strong className="theme-text-primary">{formatAvailability(device.availability, device.status)}</strong>
                       </span>
 
                       <div className="flex items-center gap-1">

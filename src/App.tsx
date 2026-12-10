@@ -503,6 +503,7 @@ export default function App() {
                 sites={visibleConfiguredSites}
                 functionalAreas={FUNCTIONAL_AREAS}
                 deviceCountsBySite={deviceCountsBySite}
+                globalDeviceCountsBySite={deviceCountsBySite} // A-06: for weighted availability
                 onSelectSite={handleSelectSite}
                 onSelectGlobalArea={handleSelectGlobalArea}
                 onOpenSettings={() => {

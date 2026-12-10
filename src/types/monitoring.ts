@@ -48,6 +48,8 @@ export interface Site {
   location: string;
   status: OperationalStatus;
   availability: number; // e.g. 99.8
+  deviceCount: number; // A-06: number of devices in site (for weighted availability)
+  operationalCount: number; // A-06: number of operational devices (availability > 0.01)
   lastUpdate: string;
   activeIncidentsCount: number;
   activeProductiveIncidents?: number;
@@ -86,6 +88,7 @@ export interface DeviceEvent {
 export interface SwitchPort {
   id: number;
   name: string;
+  description?: string;
   status: 'up' | 'down' | 'disabled';
   speed: string; // '1 Gbps', '10 Gbps SFP+', '100 Mbps'
   vlan: number;
