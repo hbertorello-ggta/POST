@@ -1158,3 +1158,19 @@ html[data-theme="paper-brutalist"] .theme-app-shell {
     stroke-dashoffset: -40;
   }
 }
+
+/* ==========================================================================
+   SIDEBAR DATA-EXPANDED STATES
+   ========================================================================== */
+[data-expanded="true"] .sidebar-item-label {
+  max-width: 200px;
+  opacity: 1;
+  visibility: visible;
+}
+
+[data-expanded="false"] .sidebar-item-label {
+  max-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  overflow: hidden;
+}

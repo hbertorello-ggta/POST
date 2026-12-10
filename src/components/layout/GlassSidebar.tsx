@@ -57,6 +57,7 @@ interface MenuLinkItem {
 }
 
 const MENU_ITEMS: MenuLinkItem[] = [
+  { id: 'asistente', label: 'Asistente', href: '#asistente', icon: Bot },
   { id: 'tema', label: 'Tema', href: '#tema', icon: Palette },
   { id: 'configuracion', label: 'Configuración', href: '#configuracion', icon: Settings },
 ];
@@ -331,6 +332,7 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
                 onMouseEnter={() => setHoveredId(item.id)}
                 onMouseLeave={() => setHoveredId(null)}
                 aria-current={isSelected ? 'page' : undefined}
+                aria-label={item.label}
                 whileHover={
                   prefersReducedMotion
                     ? undefined

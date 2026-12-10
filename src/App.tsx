@@ -1,5 +1,14 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import {
+  Routes,
+  Route,
+  Navigate,
+  useNavigate,
+  useLocation,
+  useSearchParams,
+} from 'react-router-dom';
+import { ROUTES, parseRoute, routeToViewMode } from './lib/route';
 import { viewVariants } from './lib/motion';
 import {
   SiteId,
@@ -71,6 +80,40 @@ export default function App() {
   const [selectedSiteId, setSelectedSiteId] = useState<SiteId>('PLR');
   const [selectedAreaId, setSelectedAreaId] = useState<FunctionalAreaId>('infraestructura');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | undefined>(undefined);
+
+  // React Router integration
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+
+  // Sync URL with viewMode
+  useEffect(() => {
+    const routeInfo = parseRoute(location.pathname);
+    const newViewMode = routeToViewMode(routeInfo);
+
+    // Update viewMode based on URL
+    if (routeInfo.route === 'siteDetail' && routeInfo.siteId) {
+      setViewMode('site_detail');
+      setSelectedSiteId(routeInfo.siteId as SiteId);
+    } else if (routeInfo.route === 'topology' && routeInfo.siteId) {
+      setViewMode('topology');
+      setSelectedSiteId(routeInfo.siteId as SiteId);
+    } else if (routeInfo.route === 'globalArea' && routeInfo.areaId) {
+      setViewMode('global_area');
+      setSelectedAreaId(routeInfo.areaId as FunctionalAreaId);
+    } else if (routeInfo.route === 'settings') {
+      setViewMode('settings');
+      if (routeInfo.configTab) {
+        // Handle config tab if needed
+      }
+    } else if (routeInfo.route === 'themes') {
+      setViewMode('themes');
+    } else if (routeInfo.route === 'chat') {
+      setViewMode('chat');
+    } else {
+      setViewMode('overview');
+    }
+  }, [location.pathname]);
 
   // Real-time Zabbix polling (every 15s)
   const zabbix = useZabbixLive(15_000);
@@ -230,7 +273,10 @@ export default function App() {
   const handleNavigateHome = () => {
     sound.playClick();
     setViewMode('overview');
+    setSelectedSiteId('PLR');
+    setSelectedAreaId('infraestructura');
     setSelectedCategoryId(undefined);
+    navigate('/');
   };
 
   const handleSelectSite = (siteId: string) => {
@@ -244,6 +290,7 @@ export default function App() {
     }
     setViewMode('site_detail');
     setSelectedCategoryId(undefined);
+    navigate(ROUTES.siteDetail(validSiteId));
   };
 
   const handleSelectGlobalArea = (areaId: FunctionalAreaId) => {
@@ -251,6 +298,7 @@ export default function App() {
     setSelectedAreaId(areaId);
     setViewMode('global_area');
     setSelectedCategoryId(undefined);
+    navigate(ROUTES.globalArea(areaId));
   };
 
   const handleSelectSiteArea = (siteId: SiteId, areaId: FunctionalAreaId) => {
@@ -260,21 +308,38 @@ export default function App() {
     setSelectedAreaId(areaId);
     setViewMode('site_detail');
     setSelectedCategoryId(undefined);
+    navigate(ROUTES.siteDetail(siteId));
   };
 
   const handleOpenTopology = () => {
     if (!can('topology.view')) return;
     sound.playClick();
     setViewMode('topology');
+    navigate(ROUTES.topology(selectedSiteId));
+  };
+
+  const handleOpenSettings = (tab?: string) => {
+    sound.playClick();
+    setViewMode('settings');
+    navigate(ROUTES.settings(tab));
+  };
+
+  const handleOpenThemes = () => {
+    sound.playClick();
+    setViewMode('themes');
+    navigate('/themes');
   };
 
   const handleSidebarSelect = (section: SidebarSectionId) => {
     sound.playClick();
     if (section === 'tema') {
-      setViewMode('themes');
+      handleOpenThemes();
     } else if (section === 'configuracion') {
       if (!canViewSettings && !can('users.view')) return;
-      setViewMode('settings');
+      handleOpenSettings();
+    } else if (section === 'asistente') {
+      setViewMode('chat');
+      navigate('/chat');
     }
   };
 
@@ -324,7 +389,7 @@ export default function App() {
       device,
       period: '24h',
       x: 80 + (floatingWindows.length % 5) * 40,
-      y: 120 + (floatingWindows.length % 5) * 40,
+      y: 180 + (floatingWindows.length % 5) * 40,
       minimized: false,
     };
 
@@ -396,6 +461,7 @@ export default function App() {
         sites={visibleConfiguredSites}
         onSelectDevice={handleOpenDeviceDetail}
         onSelectSite={handleSelectSite}
+        onOpenSettings={handleOpenSettings}
         isSoundEnabled={isSoundEnabled}
         onToggleSound={handleToggleSound}
         zabbixLive={{
@@ -505,10 +571,7 @@ export default function App() {
                 deviceCountsBySite={deviceCountsBySite}
                 onSelectSite={handleSelectSite}
                 onSelectGlobalArea={handleSelectGlobalArea}
-                onOpenSettings={() => {
-                  sound.playClick();
-                  setViewMode('settings');
-                }}
+                onOpenSettings={handleOpenSettings}
               />
             )}
 
