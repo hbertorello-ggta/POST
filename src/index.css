@@ -1158,3 +1158,34 @@ html[data-theme="paper-brutalist"] .theme-app-shell {
     stroke-dashoffset: -40;
   }
 }
+
+/* ==========================================================================
+   SIDEBAR DATA-EXPANDED STATES
+   ========================================================================== */
+[data-expanded="true"] .sidebar-expand-btn,
+[data-expanded="true"] .sidebar-collapse-btn {
+  opacity: 1;
+  visibility: visible;
+}
+
+[data-expanded="false"] .sidebar-expand-btn,
+[data-expanded="false"] .sidebar-collapse-btn {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Compensate for inverted logic: expanded state should show more content */
+[data-expanded="true"] .sidebar-title {
+  max-width: 200px;
+}
+
+[data-expanded="false"] .sidebar-title {
+  max-width: 0;
+}
+
+/* Popover positioning for compact menu */
+[data-expanded="false"] .sidebar-popover {
+  opacity: 1;
+  transform: translateX(0);
+}

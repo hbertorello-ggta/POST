@@ -148,7 +148,7 @@ export const FloatingWindowManager: React.FC<FloatingWindowManagerProps> = ({
   const handleMouseMove = (e: React.MouseEvent) => {
     if (!draggingId) return;
     const newX = Math.max(10, Math.min(window.innerWidth - 360, e.clientX - dragOffset.x));
-    const newY = Math.max(70, Math.min(window.innerHeight - 80, e.clientY - dragOffset.y));
+    const newY = Math.max(120, Math.min(window.innerHeight - 80, e.clientY - dragOffset.y));
     onUpdatePosition(draggingId, newX, newY);
   };
 

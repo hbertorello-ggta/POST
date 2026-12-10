@@ -34,6 +34,7 @@ interface NavbarProps {
   onSelectSite: (siteId: string) => void;
   isSoundEnabled?: boolean;
   onToggleSound?: () => void;
+  onOpenSettings?: () => void;
   zabbixLive?: {
     isLive: boolean;
     isRefreshing: boolean;
