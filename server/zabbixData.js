@@ -75,6 +75,23 @@ export function mapHostClassification(tags = [], categories = [], manualCategory
     areaId = 'rrhh';
     categoryId = 'rrhh_clocks';
     type = 'server';
+  } else if (
+    hasTag(tags, 'aplicacion', 'prod') ||
+    hasTag(tags, 'aplicacion', 'produccion') ||
+    hasTag(tags, 'prod') ||
+    hasTag(tags, 'produccion')
+  ) {
+    areaId = 'produccion';
+    if (categoryCode === 'switch') {
+      categoryId = 'prod_switches';
+      type = 'switch';
+    } else if (categoryCode === 'server' || categoryCode === 'esxi') {
+      categoryId = 'prod_servers';
+      type = 'server';
+    } else {
+      categoryId = 'prod_devices';
+      type = 'prod_device';
+    }
   } else {
     switch (categoryCode) {
       case 'firewall':

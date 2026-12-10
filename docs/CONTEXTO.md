@@ -64,13 +64,16 @@ modular y escalable**. "Sitio", "planta" y "ubicación" son lo mismo.
 
 ## Topología de red — detalle
 
-### Qué existe hoy en el código (`src/components/topology/NetworkTopologyView.tsx`, solo datos simulados del sitio Pilar)
-Zoom y desplazamiento del lienzo; mover nodos arrastrando; "Auto-organizar" por niveles (core / distribución / acceso);
-"Agregar nodo" (modal con lista de dispositivos simulados); "Crear enlace" manual mediante un modal (nodo origen y destino,
-puertos, velocidad, VLAN); eliminar enlace; panel lateral inspector de nodo o enlace; "Guardar vista" (solo muestra un aviso,
-**no persiste nada**). Los controles de edición solo se ven con el perfil `admin` (selector Soporte/Admin de la barra superior).
-**No existe todavía:** nube de Internet y proveedores, modos ojo/engranaje, Guardar/Descartar, conexión arrastrando desde una
-flecha, datos reales de Zabbix, persistencia en PostgreSQL, ni armado automático por LLDP.
+### Qué existe hoy en el código
+Detalle de la implementación actual, reglas de persistencia y bugs corregidos: **`docs/TOPOLOGIA.md`**.
+
+Resumen: zoom/pan, mover nodos arrastrando, ordenamiento jerárquico solo al confirmar "Ordenar",
+conexión arrastrando desde la flecha inferior, modos Visualizar/Configurar con Guardar/Cancelar,
+persistencia por sitio (localStorage + API) e hidratación al recargar. Los controles de edición
+solo se ven con el perfil `admin` (selector Soporte/Admin de la barra superior).
+
+**Todavía pendiente:** nube de Internet y proveedores, datos reales de Zabbix, armado automático
+por LLDP y múltiples enlaces entre el mismo par de nodos.
 
 ### Comportamiento deseado
 1. **Dos modos.** *Visualizar* (icono ojo, por defecto): al hacer click en un nodo se ven los detalles del dispositivo; no se

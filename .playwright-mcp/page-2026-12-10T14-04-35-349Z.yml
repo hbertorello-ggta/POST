@@ -1,0 +1,14 @@
+- generic [ref=e4]:
+  - generic [ref=e9]:
+    - generic [ref=e10]: POST NOC · Centro de Soporte
+    - heading "Consola de Operaciones" [level=1] [ref=e11]
+    - paragraph [ref=e12]: Inicie sesion con su cuenta corporativa para continuar
+  - generic [ref=e14]:
+    - generic [ref=e15]:
+      - text: Usuario
+      - textbox "usuario" [active] [ref=e17]
+    - generic [ref=e18]:
+      - text: Clave
+      - textbox "••••••••" [ref=e20]
+    - button "Ingresar" [ref=e21] [cursor=pointer]
+  - paragraph [ref=e26]: Acceso restringido · Las operaciones sensibles quedan auditadas

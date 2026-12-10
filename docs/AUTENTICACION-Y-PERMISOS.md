@@ -5,7 +5,8 @@ compartidas. Describe la arquitectura, el modelo de datos, los permisos, los end
 protegidos, la puesta en marcha y las pruebas automáticas.
 
 Estado: implementado sobre el código real y verificado con typecheck, build de producción
-y 59 pruebas automatizadas (7 archivos, PostgreSQL real y Zabbix simulado).
+y 65 pruebas automatizadas (8 archivos, PostgreSQL real, Zabbix y AD simulados). Incluye
+autenticación contra Active Directory por LDAP, en producción desde diciembre de 2026.
 
 ---
 
@@ -13,7 +14,7 @@ y 59 pruebas automatizadas (7 archivos, PostgreSQL real y Zabbix simulado).
 
 - Login, logout y sesiones con cookie HttpOnly.
 - Contraseñas locales con hash seguro (scrypt) y validación de fortaleza.
-- Arquitectura de identidad preparada para Active Directory sin simularlo.
+- Login contra Active Directory (LDAP simple bind) con failover entre controladores de dominio.
 - Registro central y explícito de permisos, sincronizado con PostgreSQL.
 - Roles extensibles (admin y user) con administrador de acceso total.
 - Panel **Configuración → Usuarios y permisos**: alta/edición/baja, reset de clave,
@@ -37,6 +38,7 @@ se agregaron escrituras hacia Zabbix.
 | --- | --- |
 | `server/config.js` | Configuración por variables de entorno (sesión, cookies, throttling, admin inicial). |
 | `server/passwords.js` | Hash/verificación scrypt, validación de claves, verificación señuelo anti-enumeración. |
+| `server/ad.js` | Cliente LDAP contra Active Directory: formato del principal, failover entre DCs y clasificación de errores. |
 | `server/auth.js` | Cookies, sesiones, CSRF, same-origin, permisos efectivos, throttling y auditoría. |
 | `server/permissions.js` | Registro central de permisos y sincronización con PostgreSQL. |
 | `server/access.js` | Verificación de sitio/host/item contra la sesión (anti-IDOR). |
@@ -49,11 +51,20 @@ se agregaron escrituras hacia Zabbix.
 
 ### 2.2 Identidad separada del mecanismo
 
-La tabla `users` guarda `auth_provider` (`local`) y `external_id`, con índice
-único `(auth_provider, external_id)` cuando `external_id` no es nulo. Esto permite
-incorporar Active Directory más adelante sin tocar permisos, auditoría ni sesiones: se
-validaría la credencial contra AD y se haría upsert del usuario por su identificador externo.
-**No existe una integración AD simulada**: hoy solo se implementa el proveedor local.
+La tabla `users` guarda `auth_provider` (`local` o `ad`) y `external_id`, con índice
+único `(auth_provider, external_id)` cuando `external_id` no es nulo.
+
+El proveedor se elige al crear o editar el usuario en el panel (campo "Proveedor de
+autenticación"). Cada proveedor valida la credencial con su propio mecanismo y comparte
+permisos, sitios, sesiones y auditoría:
+
+| Proveedor | Validación | Clave almacenada |
+| --- | --- | --- |
+| `local` | Hash scrypt en `users.password_hash` | Sí (la administra POST) |
+| `ad` | Bind LDAP contra Active Directory | No (`password_hash` queda nulo) |
+
+Los usuarios `ad` no pueden cambiar ni resetear clave desde POST: el backend responde 400
+"La clave se administra en el proveedor de identidad externo".
 
 ### 2.3 Contraseñas
 
@@ -90,6 +101,58 @@ En memoria por proceso, clave `ip|usuario`: 5 intentos fallidos en 15 minutos bl
 15 minutos (HTTP 429). Un login exitoso limpia el contador. El mensaje de error es siempre
 genérico ("Usuario o clave incorrectos") para no revelar si el usuario existe o está
 deshabilitado.
+
+En usuarios `ad`, cada intento fallido **también cuenta en Active Directory**: AD bloquea
+la cuenta por su propia política (por defecto 5 intentos) y ese bloqueo no lo controla POST.
+Por eso, ante credenciales rechazadas, no reintentar a mano más de dos veces y esperar a
+que expire el bloqueo de AD (30 minutos por defecto) o pedir el desbloqueo al administrador
+de dominio.
+
+### 2.6 Active Directory (LDAP)
+
+Implementado en `server/ad.js`. Es un **simple bind** con el principal
+`usuario@AD_DOMAIN`; no se usa StartTLS ni Kerberos. La clave viaja en claro dentro de la
+LAN, por eso los DCs deben estar en la red interna y el puerto 389 no debe exponerse.
+
+Flujo del login para `auth_provider = 'ad'`:
+
+1. Se busca el usuario en `users` por `lower(username)`; si no existe o está inactivo se
+   responde 401 genérico (con verificación señuelo para no filtrar diferencias de tiempo).
+2. Se arma el principal: si el nombre ya trae `@` o `\`, se usa tal cual; si no, se le
+   agrega `@AD_DOMAIN`.
+3. Se recorre `AD_URLS` en orden. El primero es el DC principal y el resto son respaldo.
+4. Si un DC responde "credenciales inválidas" (LDAP 49) se corta el bucle y se responde 401:
+   no se prueban los demás DCs, para no duplicar intentos fallidos que bloqueen la cuenta.
+5. Si un DC no responde (timeout, red caída, TLS), se pasa al siguiente. Si fallan todos, se
+   lanza `AdUnavailableError` y la API responde **503** ("No se pudo validar la cuenta con
+   Active Directory"), nunca 401: un problema de infraestructura no debe parecer clave mala.
+6. Ante credenciales válidas se crea la sesión normal de POST (misma cookie, CSRF y permisos).
+
+Diagnóstico:
+
+- Los errores de AD se registran en el log del servicio (`journalctl -u post-api`).
+- La auditoría guarda `auth.login` con `details.reason`:
+  `invalid_credentials` (AD rechazó), `unknown_user`, `ad_unavailable` o `ad_error`.
+- Una prueba manual de bind desde el servidor permite ver el subcódigo de Windows:
+
+  ```bash
+  ldapwhoami -x -H ldap://TUTTLE.intranet.granjatresarroyos.com.ar:389 \
+    -D 'usuario@intranet.granjatresarroyos.com.ar' -w 'CLAVE'
+  ```
+
+  | `data` en el mensaje | Significado |
+  | --- | --- |
+  | `52e` | Clave incorrecta |
+  | `775` | Cuenta bloqueada en AD |
+  | `532` | Clave expirada |
+  | `533` | Cuenta deshabilitada |
+  | `525` | Usuario inexistente en el dominio |
+
+  La API no distingue estos casos: todos se muestran como "Usuario o clave incorrectos",
+  salvo la caída total de los DCs (503).
+
+Un DC que responde 389 no garantiza que acepte el bind: verificá siempre con un bind real,
+no solo con un chequeo de puerto.
 
 ---
 
@@ -360,7 +423,16 @@ Reglas adicionales del panel:
 | `INITIAL_ADMIN_PASSWORD` | Clave del admin inicial. | — |
 | `INITIAL_ADMIN_DISPLAY_NAME` | Nombre visible. | `Administrador` |
 | `INITIAL_ADMIN_EMAIL` | Correo opcional. | — |
+| `AD_DOMAIN` | Sufijo UPN para el bind. | `intranet.granjatresarroyos.com.ar` |
+| `AD_URLS` | DCs en orden (principal,secundario). | `ldap://TUTTLE...:389,ldap://DANIEL...:389` |
+| `AD_STARTTLS` | Negociar TLS sobre 389. | `false` |
+| `AD_VALIDATE_CERTS` | Validar certificado en LDAPS/StartTLS. | `false` |
+| `AD_TIMEOUT_MS` | Timeout de conexión y operación por DC. | `4000` |
 | `ZABBIX_*` | Conexión de solo lectura a Zabbix. | Ver `.env.example` |
+
+Valores usados hoy en producción (SETEBOS), sin variables `AD_*` en el `.env`: dominio
+`intranet.granjatresarroyos.com.ar`, TUTTLE primero (172.16.104.10), DANIEL como respaldo
+(172.16.4.100), LDAP plano sin StartTLS y timeout de 4 s por DC.
 
 No hay claves fijas en el repositorio. `.env` no se versiona.
 
@@ -394,7 +466,7 @@ para crear esquemas. Cada archivo crea un esquema `post_test_<aleatorio>`, aplic
 migraciones y lo elimina al terminar, por lo que los archivos pueden correr en paralelo sin
 pisarse. Zabbix se reemplaza por un doble de prueba; no se contacta el Zabbix real.
 
-Resultado actual: **59 pruebas, 0 fallos**, más `tsc --noEmit` y `pnpm run build` correctos.
+Resultado actual: **65 pruebas, 0 fallos**, más `tsc --noEmit` y `pnpm run build` correctos.
 
 | Archivo | Pruebas | Cobertura |
 | --- | --- | --- |
@@ -402,6 +474,7 @@ Resultado actual: **59 pruebas, 0 fallos**, más `tsc --noEmit` y `pnpm run buil
 | `server/admin.test.js` | 11 | Permisos del panel, validación y unicidad, límites de gestor vs. admin, edición/desactivación/reactivación, bloqueo de autoescalada, reemplazo de permisos y sitios, reset de clave, inmutabilidad del usuario técnico, trigger del último admin, auditoría. |
 | `server/permissions.test.js` | 8 | Deny-by-default, admin total, permiso único y sitio autorizado, IDOR de sitios/hosts/items, selección visual sin ampliar acceso, configuración de alcance, permisos retirados/reactivados sin borrar asignaciones, registro sincronizado. |
 | `server/topology.test.js` | 7 | Sin topología persistida, view vs. edit, topología única compartida entre usuarios, sitio ajeno bloqueado, validación de payload y código, último cambio gana, borrado y auditoría. |
+| `server/ad.test.js` | 4 | Formato del principal, detección del código 49, alta de usuario AD sin clave y login contra proveedor AD simulado, cambio de proveedor local↔AD cerrando sesiones. |
 | `server/bootstrap.test.js` | 4 | Sin admin/variables no crea nada, validación, creación con scrypt y cambio obligatorio, adopción idempotente de datos heredados. |
 | `server/classify.test.js` y `server/zabbixData.test.js` | 17 | Pruebas previas de clasificación y datos de Zabbix, mantenidas en verde. |
 
@@ -413,9 +486,11 @@ gestor, CSRF, origen cruzado, sesión vencida, usuario desactivado y último adm
 
 ## 11. Limitaciones conocidas
 
-- **Active Directory**: la arquitectura queda preparada (`auth_provider` + `external_id`),
-  pero no hay integración real ni simulación. Requiere definir el flujo de validación y el
-  mapeo de identidades.
+- **Active Directory**: solo validación de credenciales (simple bind). No hay sincronización
+  de altas/bajas ni lectura de atributos (`displayName`, `mail`, grupos): el usuario debe
+  existir en POST con `auth_provider = 'ad'` y el mismo nombre que en el dominio. Sin
+  StartTLS, la clave viaja en claro dentro de la LAN. Los bloqueos de cuenta los gobierna AD,
+  no POST.
 - **Reset de clave**: es administrativo, no por correo. No hay infraestructura de envío en el
   proyecto y no se agregó una dependencia externa.
 - **Throttling**: en memoria y por proceso. Con varias instancias hace falta un almacén
@@ -437,13 +512,13 @@ gestor, CSRF, origen cruzado, sesión vencida, usuario desactivado y último adm
 Nuevos:
 
 - Backend: `server/app.js`, `server/auth.js`, `server/passwords.js`,
-  `server/permissions.js`, `server/access.js`, `server/bootstrap.js`.
+  `server/permissions.js`, `server/access.js`, `server/bootstrap.js`, `server/ad.js`.
 - Migraciones: `server/migrations/006_auth_permissions.{sql,down.sql}` y
   `server/migrations/007_shared_topologies.{sql,down.sql}`.
 - Frontend: `src/lib/api.ts`, `src/lib/auth.tsx`, `src/components/auth/AuthGate.tsx`,
   `src/components/settings/{UsersPermissionsTab,PermissionMatrix,UserFormModal,AuditLogPanel}.tsx`,
   `src/components/settings/userAdminTypes.ts`.
-- Tests: `server/testSupport.js`, `server/{auth,admin,permissions,topology,bootstrap}.test.js`.
+- Tests: `server/testSupport.js`, `server/{auth,admin,permissions,topology,bootstrap,ad}.test.js`.
 
 Modificados: `server/config.js`, `server/index.js`, `server/migrate.js`,
 `src/App.tsx`, `src/main.tsx`, `Navbar.tsx`, `GlassSidebar.tsx`,
@@ -459,7 +534,7 @@ Modificados: `server/config.js`, `server/index.js`, `server/migrate.js`,
 - [x] Hash seguro, validación de claves y errores genéricos.
 - [x] Cookie HttpOnly, SameSite y Secure en producción; CSRF en mutaciones.
 - [x] Throttling de login.
-- [x] Identidad separada del mecanismo, preparada para AD sin simularla.
+- [x] Identidad separada del mecanismo, con proveedores `local` y `ad` reales.
 - [x] Registro central de permisos sincronizado y visible en el panel.
 - [x] Permisos retirados desactivados sin perder asignaciones.
 - [x] Admin con acceso total, incluidos permisos futuros; usuarios normales denegados por defecto.
@@ -474,4 +549,4 @@ Modificados: `server/config.js`, `server/index.js`, `server/migrate.js`,
 - [x] Protección del último administrador en backend y base.
 - [x] Frontend sin perfil ficticio, con navegación y acciones filtradas por permisos.
 - [x] Admin inicial por variables de entorno, sin claves en el repositorio.
-- [x] Pruebas de autenticación, permisos, sitios, topologías y seguridad (59 en verde).
+- [x] Pruebas de autenticación, AD, permisos, sitios, topologías y seguridad (65 en verde).

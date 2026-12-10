@@ -38,6 +38,14 @@ para que las llamadas funcionen bajo el subpath; no escribas `'/api/...'` crudo 
 - No commitees `.env` ni claves.
 - Si agregas rutas de nginx nuevas, hace falta un paso manual por SSH (`nginx -t && systemctl reload nginx`).
 
+## Autenticacion contra Active Directory
+
+- Cliente LDAP en `server/ad.js` (simple bind `usuario@AD_DOMAIN`, failover TUTTLE -> DANIEL).
+- Usuarios con `auth_provider = 'ad'` validan contra el dominio; no tienen hash local y no
+  se les puede cambiar ni resetear la clave desde POST.
+- Errores: credenciales rechazadas -> 401; todos los DCs caidos -> 503.
+- Detalle, diagnostico y variables: `docs/AUTENTICACION-Y-PERMISOS.md` (secciones 2.6 y 8).
+
 ## Asistente (chat con shell)
 
 - Backend: `server/assistant.js` (turno contra el gateway), `server/shell.js` (ejecucion),

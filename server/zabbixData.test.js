@@ -38,6 +38,26 @@ test('mapHostClassification asigna area y categoria segun tags reales', () => {
   const pharaoh = mapHostClassification([{ tag: 'servidor', value: 'windows' }, { tag: 'aplicacion', value: 'pharaoh' }], cats);
   assert.equal(pharaoh.areaId, 'rrhh');
 
+  // Produccion: aplicacion=prod | aplicacion=produccion | tag prod | tag produccion
+  const prodApp = mapHostClassification([{ tag: 'servidor', value: 'windows' }, { tag: 'aplicacion', value: 'prod' }], cats);
+  assert.equal(prodApp.areaId, 'produccion');
+  assert.equal(prodApp.categoryId, 'prod_servers');
+  assert.equal(prodApp.type, 'server');
+
+  const prodAppEs = mapHostClassification([{ tag: 'aplicacion', value: 'produccion' }], cats);
+  assert.equal(prodAppEs.areaId, 'produccion');
+  assert.equal(prodAppEs.categoryId, 'prod_devices');
+  assert.equal(prodAppEs.type, 'prod_device');
+
+  const prodTag = mapHostClassification([{ tag: 'network' }, { tag: 'switch' }, { tag: 'prod' }], cats);
+  assert.equal(prodTag.areaId, 'produccion');
+  assert.equal(prodTag.categoryId, 'prod_switches');
+  assert.equal(prodTag.type, 'switch');
+
+  const prodTagEs = mapHostClassification([{ tag: 'produccion', value: 'linea 3' }], cats);
+  assert.equal(prodTagEs.areaId, 'produccion');
+  assert.equal(prodTagEs.categoryId, 'prod_devices');
+
   const vmware = mapHostClassification([{ tag: 'servidor', value: 'vmware' }], cats);
   assert.equal(vmware.type, 'esxi');
   assert.equal(vmware.categoryId, 'infra_esxi');
