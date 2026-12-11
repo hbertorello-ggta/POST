@@ -182,6 +182,12 @@ export default function App() {
     );
   }, [monitoringConfig.enabledSites, sourceSites, enabledDevices, sourceDevices, sourceIncidents]);
 
+  // A-04: Sites visible for drawer, filtered by user authorization (admin sees all)
+  const visibleResolvableSites = useMemo(
+    () => allResolvableSites.filter((s) => !authorizedSiteCodes || authorizedSiteCodes.includes(String(s.id).toUpperCase())),
+    [allResolvableSites, authorizedSiteCodes]
+  );
+
   const visibleConfiguredSites = useMemo(
     () => configuredSites.filter((s) => !authorizedSiteCodes || authorizedSiteCodes.includes(String(s.id).toUpperCase())),
     [configuredSites, authorizedSiteCodes]
@@ -270,7 +276,10 @@ export default function App() {
 
   const handleSidebarSelect = (section: SidebarSectionId) => {
     sound.playClick();
-    if (section === 'tema') {
+    if (section === 'asistente') {
+      if (!can('assistant.use')) return;
+      setViewMode('chat');
+    } else if (section === 'tema') {
       setViewMode('themes');
     } else if (section === 'configuracion') {
       if (!canViewSettings && !can('users.view')) return;
@@ -602,7 +611,7 @@ export default function App() {
         isOpen={isIncidentsDrawerOpen}
         onClose={() => setIsIncidentsDrawerOpen(false)}
         incidents={enabledIncidents}
-        sites={allResolvableSites}
+        sites={visibleResolvableSites}
         devices={enabledDevices}
         onSelectDevice={handleOpenDeviceDetail}
         onSelectSite={handleSelectSite}

@@ -361,11 +361,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex items-center gap-2 mb-1">
               <Settings className="w-3.5 h-3.5 theme-text-accent" />
               <span className="text-[11px] uppercase tracking-widest font-semibold theme-text-accent font-mono">
-                Consola de Administración · POST NOC
+                {can('users.view') ? 'Consola de admin · POST NOC' : 'Alcance de monitoreo · POST NOC'}
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight theme-heading">
-              Configuración del Portal
+              {can('users.view') ? 'Consola de administración' : 'Alcance de monitoreo'}
             </h1>
             <p className="text-sm theme-text-muted mt-1 max-w-2xl leading-relaxed">
               Gestiona el alcance de supervisión de sitios, hosts por categoría y futuras
@@ -1025,22 +1025,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               const isSelected = activeTab === tab.id;
               const hoverKey = `mod-${tab.id}`;
               const isHovered = hoveredNodeId === hoverKey;
+              const isDisabled = !tab.available;
 
               return (
                 <motion.button
                   key={tab.id}
                   type="button"
-                  onClick={() => {
+                  disabled={isDisabled}
+                  onClick={(e) => {
+                    if (isDisabled) return;
                     sound.playClick();
                     setActiveTab(tab.id);
                   }}
-                  onMouseEnter={() => setHoveredNodeId(hoverKey)}
+                  onMouseEnter={() => setHoveredNodeId(isDisabled ? null : hoverKey)}
                   onMouseLeave={() => setHoveredNodeId(null)}
                   aria-current={isSelected ? 'page' : undefined}
-                  whileHover={prefersReducedMotion ? undefined : { x: 2 }}
-                  whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
+                  aria-disabled={isDisabled}
+                  title={isDisabled ? 'Próximamente' : undefined}
+                  whileHover={prefersReducedMotion ? undefined : isDisabled ? undefined : { x: 2 }}
+                  whileTap={prefersReducedMotion ? undefined : isDisabled ? undefined : { scale: 0.985 }}
                   transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                  className="relative w-full text-left px-3 py-2.5 flex items-start justify-between gap-2.5 focus:outline-none cursor-pointer overflow-hidden group"
+                  className={`relative w-full text-left px-3 py-2.5 flex items-start justify-between gap-2.5 focus:outline-none cursor-pointer overflow-hidden group ${
+                    isDisabled ? 'opacity-60 cursor-not-allowed' : ''
+                  }`}
                   style={{ borderRadius: 'var(--radius-button)' }}
                 >
                   {isSelected && (

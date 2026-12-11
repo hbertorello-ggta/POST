@@ -669,7 +669,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
     const q = String(req.query?.q ?? '').trim();
     const users = (await query(
       USER_SELECT +
-        " WHERE ($1 = '' OR lower(u.username) LIKE $2 OR lower(u.display_name) LIKE $2 OR lower(coalesce(u.email, '')) LIKE $2)" +
+        " WHERE u.is_system = false AND ($1 = '' OR lower(u.username) LIKE $2 OR lower(u.display_name) LIKE $2 OR lower(coalesce(u.email, '')) LIKE $2)" +
         ' ORDER BY u.is_active DESC, u.username',
       [q, '%' + q.toLowerCase() + '%']
     )).rows;

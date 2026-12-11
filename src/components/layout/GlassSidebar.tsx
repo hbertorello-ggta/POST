@@ -57,6 +57,7 @@ interface MenuLinkItem {
 }
 
 const MENU_ITEMS: MenuLinkItem[] = [
+  { id: 'asistente', label: 'Asistente', href: '#asistente', icon: Bot },
   { id: 'tema', label: 'Tema', href: '#tema', icon: Palette },
   { id: 'configuracion', label: 'Configuración', href: '#configuracion', icon: Settings },
 ];
