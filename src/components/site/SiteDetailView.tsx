@@ -18,7 +18,6 @@ import {
   Network,
   ArrowLeft,
   ChevronRight,
-  ExternalLink,
   Layers,
   Search,
   Maximize2,
@@ -251,38 +250,6 @@ export const SiteDetailView: React.FC<SiteDetailViewProps> = ({
             />
           </div>
         </div>
-
-        {/* Special Banner for Switches Category */}
-        {activeAreaId === 'infraestructura' &&
-          (selectedCategoryId === 'all' || selectedCategoryId === 'infra_switches') && (
-            <div className="p-3.5 theme-card flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-3">
-                <div
-                  className="w-8 h-8 flex items-center justify-center theme-pill-accent shrink-0"
-                  style={{ borderRadius: 'var(--radius-button)' }}
-                >
-                  <Network className="w-4 h-4" />
-                </div>
-                <div className="text-xs">
-                  <span className="font-semibold theme-text-primary">
-                    Visualización de Topología de Switches de {site.name}
-                  </span>
-                  <p className="theme-text-muted text-[11px]">
-                    Explora la jerarquía de interconexión (Core, Distribución y Acceso), puertos, VLANs y enlaces en el diagrama interactivo.
-                  </p>
-                </div>
-              </div>
-              {canViewTopology && (
-                <button
-                  onClick={onOpenTopology}
-                  className="px-3.5 py-1.5 theme-btn-accent font-semibold text-xs whitespace-nowrap shrink-0 flex items-center gap-1.5"
-                >
-                  <span>Abrir Diagrama de Red</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          )}
 
         {/* 7.4 Listado de Dispositivos */}
         <div className="space-y-2">
