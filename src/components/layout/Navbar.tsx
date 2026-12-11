@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -9,8 +9,12 @@ import {
   VolumeX,
   LogOut,
   UserCircle,
+  Pause,
+  Play,
+  Clock,
 } from 'lucide-react';
 import { Device, Site } from '../../types/monitoring';
+import { timeAgo } from '../../lib/date';
 
 export interface NavbarUser {
   displayName: string;
@@ -34,6 +38,8 @@ interface NavbarProps {
   onSelectSite: (siteId: string) => void;
   isSoundEnabled?: boolean;
   onToggleSound?: () => void;
+  isPaused?: boolean;
+  onTogglePause?: () => void;
   zabbixLive?: {
     isLive: boolean;
     isRefreshing: boolean;
@@ -58,6 +64,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectSite,
   isSoundEnabled = true,
   onToggleSound,
+  isPaused = false,
+  onTogglePause,
   zabbixLive,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -227,47 +235,81 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* ZABBIX LIVE STATUS & MANUAL REFRESH */}
           {zabbixLive && (
-            <button
-              type="button"
-              onClick={zabbixLive.onRefresh}
-              disabled={zabbixLive.isRefreshing}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono transition-all cursor-pointer ${
-                zabbixLive.error
-                  ? 'theme-status-warning'
-                  : zabbixLive.isLive
-                  ? 'theme-status-normal'
-                  : 'theme-btn'
-              }`}
-              title={
-                zabbixLive.error
-                  ? `Error Zabbix: ${zabbixLive.error} (clic para reintentar)`
-                  : zabbixLive.lastSyncAt
-                  ? `Zabbix conectado en tiempo real · Última sincronización: ${new Date(
-                      zabbixLive.lastSyncAt
-                    ).toLocaleTimeString('es-AR')} (clic para actualizar ahora)`
-                  : 'Conectando con Zabbix...'
-              }
-            >
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={zabbixLive.onRefresh}
+                disabled={zabbixLive.isRefreshing}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono transition-all cursor-pointer ${
                   zabbixLive.error
-                    ? 'bg-amber-400'
+                    ? 'theme-status-warning'
                     : zabbixLive.isLive
-                    ? 'bg-emerald-400 animate-pulse'
-                    : 'bg-slate-400'
+                    ? 'theme-status-normal'
+                    : 'theme-btn'
                 }`}
-              />
-              <span className="hidden lg:inline font-semibold">
-                {zabbixLive.error
-                  ? 'Offline'
-                  : zabbixLive.isLive
-                  ? 'Zabbix Live'
-                  : 'Conectando'}
-              </span>
-              <RefreshCw
-                className={`w-3 h-3 opacity-80 ${zabbixLive.isRefreshing ? 'animate-spin' : ''}`}
-              />
-            </button>
+                title={
+                  zabbixLive.error
+                    ? `Error Zabbix: ${zabbixLive.error} (clic para reintentar)`
+                    : zabbixLive.lastSyncAt
+                    ? `Zabbix conectado en tiempo real · Última sincronización: ${
+                        new Date(zabbixLive.lastSyncAt).toLocaleTimeString('es-AR')
+                      } (clic para actualizar ahora)`
+                    : 'Conectando con Zabbix...'
+                }
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    zabbixLive.error
+                      ? 'bg-amber-400'
+                      : zabbixLive.isLive
+                      ? 'bg-emerald-400 animate-pulse'
+                      : isPaused
+                      ? 'bg-amber-400'
+                      : 'bg-slate-400'
+                  }`}
+                />
+                <span className="hidden lg:inline font-semibold">
+                  {zabbixLive.error
+                    ? 'Offline'
+                    : isPaused
+                    ? 'Pausado'
+                    : zabbixLive.isLive
+                    ? 'Zabbix Live'
+                    : 'Conectando'}
+                </span>
+                <RefreshCw
+                  className={`w-3 h-3 opacity-80 ${zabbixLive.isRefreshing ? 'animate-spin' : ''}`}
+                />
+              </button>
+
+              {/* Paused Data Freshness Indicator & Sondeo Pause Toggle */}
+              {zabbixLive.lastSyncAt && (
+                <>
+                  <span className="hidden md:flex items-center gap-1 text-[10px] font-mono theme-text-muted">
+                    <Clock className="w-2.5 h-2.5" />
+                    Última actualización: {timeAgo(zabbixLive.lastSyncAt)}
+                  </span>
+
+                  {onTogglePause && (
+                    <button
+                      onClick={onTogglePause}
+                      className={`p-1.5 text-[10px] font-mono rounded transition-all ${
+                        isPaused
+                          ? 'theme-status-warning'
+                          : 'theme-text-muted hover:theme-text-accent'
+                      }`}
+                      title={
+                        isPaused
+                          ? 'Reanudar sondeo de datos (clic para continuar)'
+                          : 'Pausar sondeo de datos (clic para detener refresco automático)'
+                      }
+                    >
+                      {isPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           )}
 
           {/* SONIDO TOGGLE */}

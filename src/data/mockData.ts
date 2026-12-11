@@ -139,6 +139,7 @@ export const DEVICES: Device[] = [
   {
     id: 'srv-plr-dc01',
     name: 'SRV-PLR-DC01',
+    hostname: 'dc01.plr.local',
     siteId: 'PLR',
     areaId: 'infraestructura',
     categoryId: 'infra_servers',

@@ -56,6 +56,7 @@ export interface Site {
   activeSupportAlerts?: number;
   implementedAreas: FunctionalAreaId[];
   description: string;
+  events?: DeviceEvent[];
 }
 
 export interface FunctionalArea {
@@ -186,6 +187,7 @@ export interface ZabbixTag {
 export interface Device {
   id: string;
   name: string;
+  hostname?: string;
   siteId: SiteId;
   areaId: FunctionalAreaId;
   categoryId: string;

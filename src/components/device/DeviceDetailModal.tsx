@@ -276,9 +276,15 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-base font-extrabold font-mono theme-text-primary">
-                  {device.name}
-                </span>
+                {device.hostname ? (
+                  <span className="text-base font-extrabold font-mono theme-text-primary">
+                    {device.hostname}
+                  </span>
+                ) : (
+                  <span className="text-base font-extrabold font-mono theme-text-primary">
+                    {device.name}
+                  </span>
+                )}
                 <StatusBadge status={device.status} size="sm" />
                 <span className="text-[11px] font-mono px-2 py-0.5 theme-surface-subtle theme-text-accent">
                   {device.ip}

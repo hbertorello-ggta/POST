@@ -1032,7 +1032,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   key={tab.id}
                   type="button"
                   disabled={isDisabled}
-                  onClick={(e) => {
+                  onClick={(_e) => {
                     if (isDisabled) return;
                     sound.playClick();
                     setActiveTab(tab.id);

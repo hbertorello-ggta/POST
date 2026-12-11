@@ -171,6 +171,7 @@ export interface UseZabbixLiveResult {
   isLoading: boolean;
   isRefreshing: boolean;
   isLive: boolean;
+  isPaused: boolean;
   error: string | null;
   lastSyncAt: string | null;
   refresh: (force?: boolean) => Promise<void>;
@@ -179,8 +180,12 @@ export interface UseZabbixLiveResult {
 /**
  * Hook de sincronización en tiempo real contra el backend de Zabbix.
  * Realiza polling periódico mientras la pestaña está visible y permite recarga forzada.
+ * Respeta el estado de pausa para detener el polling automático.
  */
-export function useZabbixLive(pollIntervalMs = 15_000): UseZabbixLiveResult {
+export function useZabbixLive(
+  pollIntervalMs = 15_000,
+  isPaused: boolean = false
+): UseZabbixLiveResult {
   const [data, setData] = useState<ZabbixDashboardResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -211,12 +216,14 @@ export function useZabbixLive(pollIntervalMs = 15_000): UseZabbixLiveResult {
     void load(false);
 
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void load(false);
-      }
+      // Skip polling when paused or tab is not visible
+      if (isPaused || document.visibilityState === 'hidden') return;
+      void load(false);
     }, pollIntervalMs);
 
     const onVisibility = () => {
+      // Skip refresh when paused
+      if (isPaused) return;
       if (document.visibilityState === 'visible') {
         void load(false);
       }
@@ -227,13 +234,14 @@ export function useZabbixLive(pollIntervalMs = 15_000): UseZabbixLiveResult {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [load, pollIntervalMs]);
+  }, [load, pollIntervalMs, isPaused]);
 
   return {
     data,
     isLoading,
     isRefreshing,
     isLive: Boolean(data && !error),
+    isPaused,
     error,
     lastSyncAt,
     refresh: (force = true) => load(force),

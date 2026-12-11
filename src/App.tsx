@@ -29,6 +29,7 @@ import { ChatView } from './components/chat/ChatView';
 import { DeviceDetailModal } from './components/device/DeviceDetailModal';
 import { IncidentCorrelationDrawer } from './components/incident/IncidentCorrelationDrawer';
 import { FloatingWindowManager } from './components/floating/FloatingWindowManager';
+import { GlobalCommandPalette } from './components/global/GlobalCommandPalette';
 import { sound } from './lib/audio';
 import { useAuth } from './lib/auth';
 import {
@@ -72,8 +73,37 @@ export default function App() {
   const [selectedAreaId, setSelectedAreaId] = useState<FunctionalAreaId>('infraestructura');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | undefined>(undefined);
 
-  // Real-time Zabbix polling (every 15s)
-  const zabbix = useZabbixLive(15_000);
+  // Data freshness pause state (F-08)
+  const [isPaused, setIsPaused] = useState(false);
+
+  // Global Command Palette state (F-07)
+  const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+
+  // Toggle pause state for Zabbix polling
+  const handleTogglePause = () => {
+    setIsPaused((prev) => !prev);
+  };
+
+  // Open/close palette handlers
+  const handleOpenPalette = () => setIsPaletteOpen(true);
+  const handleClosePalette = () => setIsPaletteOpen(false);
+
+  // Ctrl+K global keyboard shortcut (F-07)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        setIsPaletteOpen(true);
+      } else if (e.key === 'Escape') {
+        setIsPaletteOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // Real-time Zabbix polling (every 15s) - respects pause state for F-08
+  const zabbix = useZabbixLive(15_000, isPaused);
 
   // Monitoring Scope Configuration (Stage 1: Sites, Stage 2: Hosts, persisted in localStorage + PostgreSQL)
   const [monitoringConfig, setMonitoringConfig] = useState<MonitoringConfig>(() =>
@@ -407,6 +437,8 @@ export default function App() {
         onSelectSite={handleSelectSite}
         isSoundEnabled={isSoundEnabled}
         onToggleSound={handleToggleSound}
+        isPaused={isPaused}
+        onTogglePause={handleTogglePause}
         zabbixLive={{
           isLive: zabbix.isLive,
           isRefreshing: zabbix.isRefreshing,
@@ -633,6 +665,27 @@ export default function App() {
           );
         }}
         onOpenDeviceDetail={handleOpenDeviceDetail}
+      />
+
+      {/* Global Command Palette (F-07) */}
+      <GlobalCommandPalette
+        isOpen={isPaletteOpen}
+        onClose={handleClosePalette}
+        devices={enabledDevices}
+        sites={visibleConfiguredSites}
+        enabledSites={monitoringConfig.enabledSites as SiteId[]}
+        enabledAreas={FUNCTIONAL_AREAS.map((a) => a.id) as FunctionalAreaId[]}
+        onSelectDevice={handleOpenDeviceDetail}
+        onSelectSite={handleSelectSite}
+        onNavigateHome={handleNavigateHome}
+        onNavigateGlobalArea={handleSelectGlobalArea}
+        onOpenSettings={() => {
+          sound.playClick();
+          setViewMode('settings');
+        }}
+        onTogglePause={handleTogglePause}
+        isPaused={isPaused}
+        isLive={zabbix.isLive}
       />
     </div>
   );

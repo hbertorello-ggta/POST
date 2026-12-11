@@ -23,6 +23,7 @@ import {
   Search,
   Maximize2,
   Clock,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface SiteDetailViewProps {
@@ -422,6 +423,53 @@ export const SiteDetailView: React.FC<SiteDetailViewProps> = ({
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* Section 7.5: Active Incidents for this Site */}
+          {site.events && site.events.length > 0 && (
+            <div className="mt-8 p-4 rounded-xl glass-panel border border-slate-800/80 space-y-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-400" />
+                <h3 className="text-xs font-bold uppercase tracking-wider font-mono text-slate-200">
+                  Incidencias Activas del Sitio
+                </h3>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-950/60 text-rose-300 border border-rose-800/40">
+                  {site.events.length}
+                </span>
+              </div>
+
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
+                {site.events.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className={`p-3 rounded-lg border flex items-start justify-between gap-3 text-xs ${
+                      ev.severity === 'critical'
+                        ? 'bg-rose-950/40 border-rose-900/60 text-rose-200'
+                        : 'bg-amber-950/30 border-amber-900/40 text-amber-200'
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        <span className="font-semibold">{ev.message}</span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 font-mono">
+                        Detectado: {ev.timestamp} · Duración: {ev.duration}
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded uppercase font-bold shrink-0 ${
+                        ev.status === 'active'
+                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {ev.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
