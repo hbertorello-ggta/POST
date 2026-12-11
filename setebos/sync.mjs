@@ -115,12 +115,12 @@ if (dryRun) {
 
 step('Recompilando en el servidor');
 const remote = ['set -e', NODE_PATH, 'export ' + stamp, 'cd ' + REMOTE, ...commands].join('\n');
-const build = await run('bash -s', { input: remote });
-const tail = (build.stdout + build.stderr).trim().split('\n').slice(-25).join('\n');
+const remoteRun = await run('bash -s', { input: remote });
+const tail = (remoteRun.stdout + remoteRun.stderr).trim().split('\n').slice(-25).join('\n');
 console.log(tail.split('\n').map((line) => '  ' + line).join('\n'));
-if (build.code !== 0) {
-  console.error('\nFallo el deploy (codigo ' + build.code + '). Revisa el log de arriba.');
-  process.exit(build.code || 1);
+if (remoteRun.code !== 0) {
+  console.error('\nFallo el deploy (codigo ' + remoteRun.code + '). Revisa el log de arriba.');
+  process.exit(remoteRun.code || 1);
 }
 
 step('Verificando version en produccion');
