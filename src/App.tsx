@@ -266,6 +266,8 @@ export default function App() {
   const handleNavigateHome = () => {
     sound.playClick();
     setViewMode('overview');
+    setSelectedSiteId('PLR');
+    setSelectedAreaId('infraestructura');
     setSelectedCategoryId(undefined);
   };
 
