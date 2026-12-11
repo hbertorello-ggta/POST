@@ -532,15 +532,13 @@ export default function App() {
             </div>
           </div>
         ) : (
-        <AnimatePresence mode="wait" custom={direction}>
-          <motion.div
-            key={viewKey}
-            custom={direction}
-            variants={viewVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-          >
+        <motion.div
+          key={viewKey}
+          custom={direction}
+          variants={viewVariants}
+          initial="initial"
+          animate="animate"
+        >
             {viewMode === 'overview' && (
               <OverviewView
                 sites={visibleConfiguredSites}
@@ -621,8 +619,7 @@ export default function App() {
                 canEdit={can('topology.edit')}
               />
             )}
-          </motion.div>
-        </AnimatePresence>
+        </motion.div>
         )}
       </main>
 
