@@ -14,12 +14,32 @@ import { request as httpRequest } from 'node:http';
 import { runShell } from './shell.js';
 
 const CODE_BLOCK_RE = /```(?:sh|bash)\s*\r?\n([\s\S]*?)```/;
+const TOOL_CALL_RE = /<tool_call>\s*(?:sh|bash)?\s*\r?\n([\s\S]*?)(?:<\/tool_call>|$)/i;
+/** Afirmaciones tipicas de estado del servidor, para detectar respuestas inventadas. */
+const RESULT_CLAIM_RE = /\d+\s*%|\d+[.,]\d+\s*[GMK]B|\bactivo\b|\bsin errores\b|\bexit \d+/i;
 const MAX_HISTORY = 24;
 const MAX_MESSAGE_CHARS = 6000;
 
 function clipText(text, maxChars) {
   const value = typeof text === 'string' ? text : '';
   return value.length > maxChars ? value.slice(0, maxChars) + '\n[...]' : value;
+}
+
+/**
+ * Extrae el comando pedido por el modelo. Acepta el fence pedido en el prompt
+ * (```sh) y tambien el formato <tool_call> que algunos modelos/gateways meten
+ * por su cuenta; sin esto el turno terminaba en texto inventado.
+ */
+function extractCommand(reply) {
+  const fenced = reply.match(CODE_BLOCK_RE);
+  if (fenced) {
+    return { command: fenced[1].trim(), visible: reply.replace(fenced[0], '').trim() };
+  }
+  const toolCall = reply.match(TOOL_CALL_RE);
+  if (toolCall) {
+    return { command: toolCall[1].trim(), visible: reply.replace(toolCall[0], '').trim() };
+  }
+  return null;
 }
 
 /** POST JSON con TLS configurable (el gateway interno usa certificado self-signed). */
@@ -60,6 +80,7 @@ const SYSTEM_PROMPT = [
   '- La app se publica en https://setebos/post/ detras de nginx; la API es el servicio systemd post-api en 127.0.0.1:4000.',
   '- La base es PostgreSQL local (base "post"). Zabbix se consulta por su API.',
   '- Ejecutas comandos como el usuario www-data y tenes sudo sin contrasena para lo que requiera root.',
+  '- Solo ves este servidor (SETEBOS). Otros hosts (DIONE, TUTTLE, DANIEL) no son accesibles por shell: sus datos entran por inventario o por la API de Zabbix desde la app, no desde este chat.',
   '',
   'Comandos utiles:',
   '- Publicar los cambios ya pusheados a GitHub: sudo /usr/local/bin/post-deploy-now (hace git pull, build, migraciones y restart; tarda cerca de un minuto).',
@@ -69,11 +90,16 @@ const SYSTEM_PROMPT = [
   '- Disco / memoria: df -h / | free -h',
   '',
   'Protocolo para ejecutar comandos:',
-  'Cuando necesites ejecutar algo, responde UNICAMENTE con un bloque de codigo con lenguaje sh o bash. Ese mensaje no lleva nada mas que el bloque.',
+  'Cuando necesites ejecutar algo, responde UNICAMENTE con un bloque de codigo con lenguaje bash, con este formato exacto:',
+  '```bash',
+  'systemctl is-active post-api',
+  '```',
+  'Ese mensaje no lleva nada mas que el bloque. No uses <tool_call>, ni JSON, ni XML: solo el fence con la palabra bash.',
   'Recibiras la salida como mensaje siguiente y podras encadenar otro comando. Cuando ya tengas la informacion, responde en texto normal.',
   '',
   'Reglas:',
-  '- No inventes salidas: si no ejecutaste el comando, no afirmes el resultado.',
+  '- No inventes salidas: si no ejecutaste el comando, no afirmes el resultado ni respondas consultas de estado de memoria.',
+  '- Si el usuario pide datos del servidor, ejecuta un comando. Nunca respondas "esta activo" o "45% usado" de memoria.',
   '- Se prudente con comandos destructivos (rm -rf, drop, truncate, reboot). Si el usuario los pide de forma ambigua, pedi confirmacion explicita antes.',
   '- Nunca imprimas secretos: claves, tokens, cookies, contrasenas. Si necesitas revisar un .env, mostra solo los nombres de las variables.',
   '- Maximo 4 comandos por consulta; despues responde el resultado.',
@@ -128,6 +154,7 @@ export function createAssistant({ config, pool }) {
   async function process({ sessionId, userId, messageId }) {
     const parts = [];
     const texts = [];
+    let executed = 0;
     let status = 'pending';
 
     const persist = async (nextStatus) => {
@@ -144,22 +171,22 @@ export function createAssistant({ config, pool }) {
 
       for (let step = 0; step < maxSteps; step += 1) {
         const reply = await complete(chatMessages);
-        const match = reply.match(CODE_BLOCK_RE);
+        const extracted = extractCommand(reply);
 
-        if (!match) {
+        if (!extracted) {
           texts.push(reply.trim());
           break;
         }
 
-        const visible = reply.replace(CODE_BLOCK_RE, '').trim();
-        if (visible) texts.push(visible);
+        if (extracted.visible) texts.push(extracted.visible);
 
-        const command = match[1].trim();
+        const command = extracted.command;
         if (!command) continue;
 
         await persist('pending');
 
         const result = await runShell(command, { timeoutMs: Number(settings.commandTimeoutMs || 120000) });
+        executed += 1;
         const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
 
         parts.push({
@@ -186,6 +213,12 @@ export function createAssistant({ config, pool }) {
         if (step === maxSteps - 1) {
           texts.push('Llegue al limite de comandos por consulta. Decime si sigo.');
         }
+      }
+
+      // Sin comandos ejecutados no hay datos reales: si igual afirma resultados, marcarlo.
+      if (executed === 0 && RESULT_CLAIM_RE.test(texts.join(' '))) {
+        texts.push('_Sin comandos ejecutados en este turno: si esperabas datos del servidor, no los tengo. Pedimelo de nuevo._');
+        parts.push({ type: 'error', message: 'el modelo afirmo resultados sin ejecutar comandos' });
       }
 
       status = 'done';
