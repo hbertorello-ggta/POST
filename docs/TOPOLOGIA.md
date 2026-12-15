@@ -42,8 +42,13 @@ de `docs/CONTEXTO.md` (que describe el comportamiento deseado).
 - El arrastre usa **listeners en `window`** (`pointermove` / `pointerup` / `pointercancel`),
   no `setPointerCapture`: la captura se pierde cuando React reordena el DOM (los nodos se
   ordenan por `y`) y el puntero quedaba "tomado".
-- `pointermove` se agrupa con `requestAnimationFrame` (un `onMove` por frame). Al soltar se
-  aplica la última posición pendiente.
+- **El arrastre no toca estado de React.** En cada frame `NodeSprite` escribe
+  `left/top/zIndex` del sprite por DOM, `TopologyLinkLayer.applyNodeDrag()` reescribe el `d`
+  de los paths que tocan el nodo y el contenedor traslada la etiqueta. La posición se
+  confirma una sola vez en `pointerup` (`onMove`), así el inspector, la lista de equipos y
+  el resto del árbol no se re-renderizan mientras se mueve.
+- Persistencia con debounce (320 ms) + flush en `onMoveEnd`; el guardado ya no corre por
+  píxel.
 - **Área de arrastre dinámica**: bbox de todos los nodos + 900 px de margen por lado. Crece
   al arrastrar hacia afuera, así no queda limitada al lienzo base de 960×640.
 - `MIN_ZOOM = 0.2` para poder alejar la cámara en layouts manuales amplios.
@@ -68,6 +73,29 @@ de `docs/CONTEXTO.md` (que describe el comportamiento deseado).
   re-renders.
 - **Regla**: los overlays de la escena deben usar como referencia el contenedor de la escena,
   nunca un ancestro que incluya la barra superior.
+
+## Etiquetas, zoom y nombres largos
+
+- Los nombres siguen siendo los de Zabbix (fuente de verdad). Para el plano se usa
+  `shortLabel` (opcional, editable en "Editar Nodo") o `deriveShortLabel()` de
+  `src/lib/topologyLabels.ts`: quita prefijo de equipo/modelo y código de sitio.
+  `SwCisco2960-AXF-OficinaSistemas` -> `OficinaSistemas`.
+- Nivel de detalle por zoom relativo al encaje (`zoomPercent`):
+  - `< 60 %`: solo equipos importantes (core/border/firewall/router) y hover/selección.
+  - `60–114 %`: alias corto para todos.
+  - `>= 115 %`: alias corto + sublabel (modelo o IP).
+- El ancla de la etiqueta se calcula en píxeles de pantalla (10 px bajo el equipo), no en
+  coordenadas del mundo. En el borde inferior se dibuja arriba del equipo.
+- Anticolisión: `applyLabelLayout` estima el ancho, recorta contra los bordes y oculta la
+  etiqueta de menor prioridad cuando dos cajas se pisan (selección > hover > crítico >
+  warn > core > resto). Se recalcula en cada frame de pan/zoom por DOM directo.
+
+## Estado de ítems y ping
+
+- `icmpping` / `agent.ping`: `0` = falla (rojo), `1` = responde.
+  `icmppingsec <= 0` también es falla. Antes un host caído quedaba en verde.
+- El resto de ítems solo falla con valor vacío, error o `state = 1`; un `0` es un valor
+  válido (CPU, tráfico, etc.).
 
 ## Bugs corregidos
 

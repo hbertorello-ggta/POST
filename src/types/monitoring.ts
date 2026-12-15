@@ -252,6 +252,8 @@ export interface TopologyNode {
   hoverItems?: TopologyHoverItemBinding[];
   uptimeText?: string;
   modelName?: string;
+  /** Alias corto para la etiqueta del plano. Si falta, se deriva del nombre real. */
+  shortLabel?: string;
   /** Override manual del sprite isométrico (catálogo de nodos_topologia). */
   spriteKey?: string;
 }

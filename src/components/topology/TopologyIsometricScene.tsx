@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,6 +18,8 @@ export interface ScreenPos {
   x: number;
   y: number;
   visible: boolean;
+  /** true cuando la etiqueta se dibuja arriba del equipo (borde inferior). */
+  above?: boolean;
 }
 
 export interface TopologySceneHandle {
@@ -43,6 +46,14 @@ export interface TopologyIsometricSceneProps {
   onSelectNode: (nodeId: string | null) => void;
   onSelectLink: (linkId: string | null) => void;
   onMoveNode: (nodeId: string, x: number, y: number) => void;
+  /** Se dispara al soltar el arrastre, para persistir una sola vez. */
+  onMoveEnd?: () => void;
+  /**
+   * Frame de arrastre sin pasar por el estado de React: la escena ya movió el
+   * sprite y los enlaces; acá la vista acompaña la etiqueta del nodo.
+   * Delta en coordenadas de mundo + zoom actual (para pasarlo a píxeles).
+   */
+  onNodeDragFrame?: (nodeId: string, dxWorld: number, dyWorld: number, zoom: number) => void;
   onZoomPercentChange: (pct: number) => void;
   onProjectPositions: (
     nodeScreens: Record<string, ScreenPos>,
@@ -54,7 +65,8 @@ const WORLD_WIDTH = 960;
 const WORLD_HEIGHT = 640;
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 2.6;
-const LABEL_GAP = 12;
+/** Separación en píxeles de pantalla entre el equipo y su etiqueta. */
+const LABEL_GAP_PX = 10;
 
 const TONE_RGB: Record<NodeHealthTone, string> = {
   ok: '16, 185, 129',
@@ -104,14 +116,18 @@ interface NodeSpriteProps {
   isHovered: boolean;
   isConnectTarget: boolean;
   isConfigMode: boolean;
-  zoom: number;
+  /** El zoom vive en un ref: cambiarlo no debe re-renderizar cada sprite. */
+  zoomRef: React.MutableRefObject<number>;
   dragBounds: { minX: number; minY: number; maxX: number; maxY: number };
   onHover: (id: string | null) => void;
-  onSelect: () => void;
+  onSelectNode: (id: string | null) => void;
+  onSelectLink: (id: string | null) => void;
   onMove: (nodeId: string, x: number, y: number) => void;
+  onMoveEnd?: () => void;
+  onDragFrame?: (nodeId: string, dxWorld: number, dyWorld: number, zoom: number) => void;
 }
 
-const NodeSprite: React.FC<NodeSpriteProps> = ({
+const NodeSprite = React.memo(function NodeSprite({
   node,
   sprite,
   tone,
@@ -119,20 +135,39 @@ const NodeSprite: React.FC<NodeSpriteProps> = ({
   isHovered,
   isConnectTarget,
   isConfigMode,
-  zoom,
+  zoomRef,
   dragBounds,
   onHover,
-  onSelect,
+  onSelectNode,
+  onSelectLink,
   onMove,
-}) => {
+  onMoveEnd,
+  onDragFrame,
+}: NodeSpriteProps) {
   const rgb = TONE_RGB[tone];
   const strength = tone === 'neutral' ? 0.42 : 1;
   const glowWidth = Math.max(74, sprite.displayWidth * 1.85);
   const shadowWidth = Math.max(30, sprite.displayWidth * 0.82);
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Posicion viva del arrastre. Se aplica al DOM en cada frame y se re-aplica
+  // tras cada render (useLayoutEffect) para que un re-render con estado viejo
+  // no devuelva el sprite a una posicion anterior.
+  const dragRef = useRef<{ x: number; y: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    const pos = dragRef.current;
+    if (!el || !pos) return;
+    el.style.left = `${pos.x}px`;
+    el.style.top = `${pos.y}px`;
+    el.style.zIndex = String(20 + Math.round(pos.y));
+  });
+
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     event.stopPropagation();
-    onSelect();
+    onSelectNode(node.id);
+    onSelectLink(null);
     if (!isConfigMode) return;
     if (event.button !== 0) return;
     event.preventDefault();
@@ -140,23 +175,34 @@ const NodeSprite: React.FC<NodeSpriteProps> = ({
     // Arrastre con listeners en window: no depende de pointer capture, así que
     // sobrevive al re-render/re-ordenamiento por Y y a soltar el mouse fuera
     // del nodo (causa del "click que queda tomado" al mover rápido).
+    //
+    // El arrastre NO toca el estado de React: mueve el sprite y los enlaces por
+    // DOM y recién al soltar propaga la posición final. Antes, cada emisión a
+    // 16 Hz re-renderizaba toda la vista (~20 ms en dev) y el arrastre se
+    // sentía trabado.
     const pointerId = event.pointerId;
     const startX = event.clientX;
     const startY = event.clientY;
     const startNodeX = node.x;
     const startNodeY = node.y;
-    const zoomAtStart = Math.max(0.01, zoom);
+    const zoomAtStart = Math.max(0.01, zoomRef.current);
     let rafId: number | null = null;
     let pending: PointerEvent | null = null;
 
-    const commitMove = (ev: PointerEvent) => {
+    const applyMove = (ev: PointerEvent) => {
       const dx = (ev.clientX - startX) / zoomAtStart;
       const dy = (ev.clientY - startY) / zoomAtStart;
-      onMove(
-        node.id,
-        Math.round(clamp(startNodeX + dx, dragBounds.minX, dragBounds.maxX)),
-        Math.round(clamp(startNodeY + dy, dragBounds.minY, dragBounds.maxY))
-      );
+      const nx = Math.round(clamp(startNodeX + dx, dragBounds.minX, dragBounds.maxX));
+      const ny = Math.round(clamp(startNodeY + dy, dragBounds.minY, dragBounds.maxY));
+      if (nx === dragRef.current?.x && ny === dragRef.current?.y) return;
+      dragRef.current = { x: nx, y: ny };
+      const el = rootRef.current;
+      if (el) {
+        el.style.left = `${nx}px`;
+        el.style.top = `${ny}px`;
+        el.style.zIndex = String(20 + Math.round(ny));
+      }
+      onDragFrame?.(node.id, nx - startNodeX, ny - startNodeY, zoomAtStart);
     };
 
     const onWindowMove = (ev: PointerEvent) => {
@@ -167,7 +213,7 @@ const NodeSprite: React.FC<NodeSpriteProps> = ({
           rafId = null;
           const next = pending;
           pending = null;
-          if (next) commitMove(next);
+          if (next) applyMove(next);
         });
       }
     };
@@ -191,8 +237,12 @@ const NodeSprite: React.FC<NodeSpriteProps> = ({
       }
       const last = pending;
       pending = null;
-      if (last) commitMove(last);
+      if (last) applyMove(last);
       cleanup();
+      const pos = dragRef.current;
+      dragRef.current = null;
+      if (pos) onMove(node.id, pos.x, pos.y);
+      onMoveEnd?.();
     }
 
     window.addEventListener('pointermove', onWindowMove);
@@ -202,6 +252,7 @@ const NodeSprite: React.FC<NodeSpriteProps> = ({
 
   return (
     <div
+      ref={rootRef}
       className="topo-node"
       style={{
         left: node.x,
@@ -275,7 +326,171 @@ const NodeSprite: React.FC<NodeSpriteProps> = ({
       />
     </div>
   );
-};
+});
+
+interface TopologyLinkLayerProps {
+  links: TopologyLink[];
+  nodeMap: Map<string, TopologyNode>;
+  linkEvalMap: Record<string, LinkLiveEvaluation>;
+  selectedLinkId: string | null;
+  hoveredLinkId: string | null;
+  onHoverLink: (id: string | null) => void;
+  onSelectLink: (id: string | null) => void;
+  onSelectNode: (id: string | null) => void;
+}
+
+/** Seguimiento del nodo arrastrado sin re-renderizar React. */
+export interface TopologyLinkLayerHandle {
+  applyNodeDrag: (nodeId: string, x: number, y: number) => void;
+}
+
+/**
+ * Capa de conexiones SVG. Memoizada: durante zoom/paneo no se re-crean los
+ * ~6 elementos por enlace en cada frame.
+ */
+const TopologyLinkLayer = React.memo(
+  forwardRef<TopologyLinkLayerHandle, TopologyLinkLayerProps>(function TopologyLinkLayer(
+    {
+      links,
+      nodeMap,
+      linkEvalMap,
+      selectedLinkId,
+      hoveredLinkId,
+      onHoverLink,
+      onSelectLink,
+      onSelectNode,
+    },
+    ref
+  ) {
+    const svgRef = useRef<SVGSVGElement>(null);
+    const linksRef = useRef(links);
+    linksRef.current = links;
+    const nodeMapRef = useRef(nodeMap);
+    nodeMapRef.current = nodeMap;
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        // Reescribe el `d` de los enlaces que tocan el nodo arrastrado. Se llama
+        // en cada frame del arrastre, sin pasar por el estado de React.
+        applyNodeDrag(nodeId, x, y) {
+          const svg = svgRef.current;
+          if (!svg) return;
+          const map = nodeMapRef.current;
+          for (const link of linksRef.current) {
+            if (link.sourceNodeId !== nodeId && link.targetNodeId !== nodeId) continue;
+            const source = map.get(link.sourceNodeId);
+            const target = map.get(link.targetNodeId);
+            if (!source || !target) continue;
+            const geometry = buildLinkGeometry(
+              link.sourceNodeId === nodeId ? { x, y } : source,
+              link.targetNodeId === nodeId ? { x, y } : target
+            );
+            const group = svg.querySelector(`g[data-link-id="${link.id}"]`);
+            group?.querySelectorAll('path').forEach((path) => path.setAttribute('d', geometry.d));
+          }
+        },
+      }),
+      []
+    );
+
+    return (
+      <svg
+        ref={svgRef}
+        className="absolute left-0 top-0 overflow-visible"
+        width={WORLD_WIDTH}
+        height={WORLD_HEIGHT}
+        viewBox={`0 0 ${WORLD_WIDTH} ${WORLD_HEIGHT}`}
+        style={{ zIndex: 0 }}
+        aria-hidden
+      >
+        {links.map((link) => {
+          const source = nodeMap.get(link.sourceNodeId);
+          const target = nodeMap.get(link.targetNodeId);
+          if (!source || !target) return null;
+
+          const evaluation = linkEvalMap[link.id];
+          const visualState = evaluation?.visualState ?? 'idle';
+          const isError = visualState === 'error';
+          const isActive = visualState === 'active';
+          const isSelected = selectedLinkId === link.id;
+          const isHovered = hoveredLinkId === link.id;
+          const geometry = buildLinkGeometry(source, target);
+
+          const coreColor = isError
+            ? 'var(--status-crit-text)'
+            : isSelected || isHovered
+            ? 'var(--text-primary)'
+            : isActive
+            ? 'var(--topo-link)'
+            : 'var(--topo-link-idle)';
+          const glowColor = isError ? 'var(--status-crit-text)' : 'var(--topo-link)';
+          const coreWidth = isSelected || isHovered ? 3.4 : isActive ? 2.6 : 2.1;
+          const glowOpacity = isError ? 0.5 : isSelected || isHovered ? 0.55 : 0.34;
+
+          return (
+            <g
+              key={link.id}
+              data-link-id={link.id}
+              onPointerDown={(event) => event.stopPropagation()}
+              onPointerEnter={() => onHoverLink(link.id)}
+              onPointerLeave={() => onHoverLink(null)}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelectLink(link.id);
+                onSelectNode(null);
+              }}
+            >
+              <path
+                d={geometry.d}
+                fill="none"
+                stroke="transparent"
+                strokeWidth={18}
+                style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+              />
+              <path
+                d={geometry.d}
+                fill="none"
+                stroke={glowColor}
+                strokeWidth={isSelected || isHovered ? 14 : 11}
+                strokeOpacity={glowOpacity * 0.32}
+                strokeLinecap="round"
+              />
+              <path
+                d={geometry.d}
+                fill="none"
+                stroke={glowColor}
+                strokeWidth={isSelected || isHovered ? 7 : 5.5}
+                strokeOpacity={glowOpacity * 0.55}
+                strokeLinecap="round"
+              />
+              <path
+                d={geometry.d}
+                fill="none"
+                stroke={coreColor}
+                strokeWidth={coreWidth}
+                strokeOpacity={isActive || isError || isSelected || isHovered ? 1 : 0.72}
+                strokeLinecap="round"
+              />
+              {isActive && (
+                <path
+                  d={geometry.d}
+                  fill="none"
+                  stroke="var(--topo-link-flow)"
+                  strokeWidth={coreWidth + 0.8}
+                  strokeDasharray="3 17"
+                  strokeLinecap="round"
+                  className="topo-link-flow"
+                />
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    );
+  })
+);
+TopologyLinkLayer.displayName = 'TopologyLinkLayer';
 
 export const TopologyIsometricScene = forwardRef<
   TopologySceneHandle,
@@ -298,6 +513,8 @@ export const TopologyIsometricScene = forwardRef<
     onSelectNode,
     onSelectLink,
     onMoveNode,
+    onMoveEnd,
+    onNodeDragFrame,
     onZoomPercentChange,
     onProjectPositions,
   } = props;
@@ -309,6 +526,9 @@ export const TopologyIsometricScene = forwardRef<
 
   const transformRef = useRef(transform);
   transformRef.current = transform;
+  // Ref de zoom para los sprites: evita re-renderizarlos en cada tick de rueda.
+  const zoomRef = useRef(transform.zoom);
+  zoomRef.current = transform.zoom;
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
   const nodesRef = useRef(nodes);
@@ -326,6 +546,19 @@ export const TopologyIsometricScene = forwardRef<
   const [isPanning, setIsPanning] = useState(false);
 
   const nodeMap = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+
+  const linkLayerRef = useRef<TopologyLinkLayerHandle>(null);
+  // Frame de arrastre: los enlaces siguen al nodo por DOM y la vista acompaña
+  // la etiqueta. Nada de esto re-renderiza el árbol.
+  const handleNodeDragFrame = useCallback(
+    (nodeId: string, dxWorld: number, dyWorld: number, zoom: number) => {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      if (!node) return;
+      linkLayerRef.current?.applyNodeDrag(nodeId, node.x + dxWorld, node.y + dyWorld);
+      onNodeDragFrame?.(nodeId, dxWorld, dyWorld, zoom);
+    },
+    [onNodeDragFrame]
+  );
 
   // Área de arrastre: bbox de todos los nodos + margen amplio. Crece de forma
   // orgánica al mover nodos hacia afuera, evitando el límite fijo 960x640 que
@@ -475,20 +708,42 @@ export const TopologyIsometricScene = forwardRef<
     return () => element.removeEventListener('wheel', handleWheel);
   }, []);
 
-  // Reporta el zoom relativo al encaje (encaje = 100%)
+  // Reporta el zoom relativo al encaje (encaje = 100%).
+  // Filtrado: solo avisa cuando cambia el escalón de detalle o cada 3 puntos,
+  // así la rueda no re-renderiza toda la vista en cada tick.
+  const lastZoomReportRef = useRef(100);
   useEffect(() => {
     const base = Math.max(0.01, fitZoomRef.current);
-    onZoomPercentChange(Math.round((transform.zoom / base) * 100));
+    const pct = Math.round((transform.zoom / base) * 100);
+    const prev = lastZoomReportRef.current;
+    if (pct === prev) return;
+    const bucket = (v: number) => (v < 60 ? 'minimal' : v < 115 ? 'compact' : 'detailed');
+    const crossesBucket = bucket(pct) !== bucket(prev);
+    if (!crossesBucket && Math.abs(pct - prev) < 3) return;
+    lastZoomReportRef.current = pct;
+    onZoomPercentChange(pct);
   }, [transform.zoom, onZoomPercentChange]);
 
   // Proyecta nodos y enlaces a coordenadas de pantalla para las etiquetas y tooltips
   useEffect(() => {
     const nodeScreens: Record<string, ScreenPos> = {};
     for (const node of nodes) {
+      const sprite = resolveNodeSprite(node);
+      const spriteHeight = sprite.displayWidth * (sprite.height / sprite.width);
+      const screenX = transform.x + node.x * transform.zoom;
+      const screenBottomY = transform.y + node.y * transform.zoom;
+      let labelY = screenBottomY + LABEL_GAP_PX;
+      let above = false;
+      // Cerca del borde inferior la etiqueta se dibuja arriba del equipo.
+      if (viewport.height > 0 && labelY > viewport.height - 30) {
+        labelY = screenBottomY - spriteHeight * transform.zoom - LABEL_GAP_PX;
+        above = true;
+      }
       nodeScreens[node.id] = {
-        x: transform.x + node.x * transform.zoom,
-        y: transform.y + (node.y + LABEL_GAP) * transform.zoom,
+        x: screenX,
+        y: labelY,
         visible: true,
+        above,
       };
     }
 
@@ -506,7 +761,7 @@ export const TopologyIsometricScene = forwardRef<
     }
 
     onProjectPositions(nodeScreens, linkScreens);
-  }, [nodes, links, nodeMap, transform, onProjectPositions]);
+  }, [nodes, links, nodeMap, transform, viewport, onProjectPositions]);
 
   const handleBackgroundPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -587,96 +842,17 @@ export const TopologyIsometricScene = forwardRef<
           transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.zoom})`,
         }}
       >
-        <svg
-          className="absolute left-0 top-0 overflow-visible"
-          width={WORLD_WIDTH}
-          height={WORLD_HEIGHT}
-          viewBox={`0 0 ${WORLD_WIDTH} ${WORLD_HEIGHT}`}
-          style={{ zIndex: 0 }}
-          aria-hidden
-        >
-          {links.map((link) => {
-            const source = nodeMap.get(link.sourceNodeId);
-            const target = nodeMap.get(link.targetNodeId);
-            if (!source || !target) return null;
-
-            const evaluation = linkEvalMap[link.id];
-            const visualState = evaluation?.visualState ?? 'idle';
-            const isError = visualState === 'error';
-            const isActive = visualState === 'active';
-            const isSelected = selectedLinkId === link.id;
-            const isHovered = hoveredLinkId === link.id;
-            const geometry = buildLinkGeometry(source, target);
-
-            const coreColor = isError
-              ? 'var(--status-crit-text)'
-              : isSelected || isHovered
-              ? 'var(--text-primary)'
-              : isActive
-              ? 'var(--topo-link)'
-              : 'var(--topo-link-idle)';
-            const glowColor = isError ? 'var(--status-crit-text)' : 'var(--topo-link)';
-            const coreWidth = isSelected || isHovered ? 3.4 : isActive ? 2.6 : 2.1;
-            const glowOpacity = isError ? 0.5 : isSelected || isHovered ? 0.55 : 0.34;
-
-            return (
-              <g
-                key={link.id}
-                onPointerDown={(event) => event.stopPropagation()}
-                onPointerEnter={() => onHoverLink(link.id)}
-                onPointerLeave={() => onHoverLink(null)}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onSelectLink(link.id);
-                  onSelectNode(null);
-                }}
-              >
-                <path
-                  d={geometry.d}
-                  fill="none"
-                  stroke="transparent"
-                  strokeWidth={18}
-                  style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
-                />
-                <path
-                  d={geometry.d}
-                  fill="none"
-                  stroke={glowColor}
-                  strokeWidth={isSelected || isHovered ? 14 : 11}
-                  strokeOpacity={glowOpacity * 0.32}
-                  strokeLinecap="round"
-                />
-                <path
-                  d={geometry.d}
-                  fill="none"
-                  stroke={glowColor}
-                  strokeWidth={isSelected || isHovered ? 7 : 5.5}
-                  strokeOpacity={glowOpacity * 0.55}
-                  strokeLinecap="round"
-                />
-                <path
-                  d={geometry.d}
-                  fill="none"
-                  stroke={coreColor}
-                  strokeWidth={coreWidth}
-                  strokeOpacity={isActive || isError || isSelected || isHovered ? 1 : 0.72}
-                  strokeLinecap="round"
-                />
-                {isActive && (
-                  <path
-                    d={geometry.d}
-                    fill="none"
-                    stroke="var(--topo-link-flow)"
-                    strokeWidth={coreWidth + 0.8}
-                    strokeDasharray="3 17"
-                    strokeLinecap="round"
-                    className="topo-link-flow"
-                  />
-                )}
-              </g>
-            );
-          })}
-        </svg>
+        <TopologyLinkLayer
+          ref={linkLayerRef}
+          links={links}
+          nodeMap={nodeMap}
+          linkEvalMap={linkEvalMap}
+          selectedLinkId={selectedLinkId}
+          hoveredLinkId={hoveredLinkId}
+          onHoverLink={onHoverLink}
+          onSelectLink={onSelectLink}
+          onSelectNode={onSelectNode}
+        />
 
         {sortedNodes.map((node) => (
           <NodeSprite
@@ -688,14 +864,14 @@ export const TopologyIsometricScene = forwardRef<
             isHovered={hoveredNodeId === node.id}
             isConnectTarget={connectTargetNodeId === node.id}
             isConfigMode={isConfigMode && !isConnectingArrow}
-            zoom={transform.zoom}
+            zoomRef={zoomRef}
             dragBounds={dragBounds}
             onHover={onHoverNode}
-            onSelect={() => {
-              onSelectNode(node.id);
-              onSelectLink(null);
-            }}
+            onSelectNode={onSelectNode}
+            onSelectLink={onSelectLink}
             onMove={onMoveNode}
+            onMoveEnd={onMoveEnd}
+            onDragFrame={handleNodeDragFrame}
           />
         ))}
       </div>

@@ -43,17 +43,60 @@ function hasReading(value: unknown): boolean {
   return String(value).trim() !== '';
 }
 
+function toNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const text = String(value ?? '').trim().replace(',', '.');
+  if (!text) return null;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Semántica de los ítems de ping de Zabbix:
+ * - icmpping / agent.ping: 0 = falla, 1 = responde.
+ * - icmppingsec: <= 0 = sin respuesta.
+ * Sin esto un host caído (icmpping = 0) quedaba marcado como OK.
+ */
+function getPingKind(item: { key?: string; name?: string } | undefined): 'status' | 'seconds' | null {
+  if (!item) return null;
+  const key = String(item.key ?? '')
+    .toLowerCase()
+    .split('[')[0]
+    .trim();
+  if (key === 'icmpping' || key === 'agent.ping') return 'status';
+  if (key === 'icmppingsec') return 'seconds';
+
+  const name = String(item.name ?? '').toLowerCase();
+  if (!name) return null;
+  if (name.includes('icmp') && name.includes('sec')) return 'seconds';
+  if (name.includes('icmp') && name.includes('ping')) return 'status';
+  return null;
+}
+
 /**
  * Un ítem se considera en falla cuando:
  * - Zabbix lo marca como no soportado / error (state === 1)
  * - trae un mensaje de error
  * - no devolvió ningún valor (sin datos)
+ * - es un ítem de ping con valor 0 (host sin respuesta)
  */
-export function isItemFailing(reading: LiveZabbixItemValue | undefined): boolean {
+export function isItemFailing(
+  reading: LiveZabbixItemValue | undefined,
+  item?: { key?: string; name?: string }
+): boolean {
   if (!reading) return true;
   if (reading.state === 1) return true;
   if (reading.error && reading.error.trim().length > 0) return true;
   if (!hasReading(reading.value)) return true;
+
+  const pingKind = getPingKind(item);
+  if (pingKind) {
+    const value = toNumber(reading.value);
+    if (value === null) return true;
+    if (pingKind === 'status') return value === 0;
+    if (pingKind === 'seconds') return value <= 0;
+  }
+
   return false;
 }
 
@@ -91,7 +134,7 @@ export function evaluateNodeHealth(
   const failingItems: string[] = [];
 
   items.forEach((item, index) => {
-    const failed = isItemFailing(readings[index]);
+    const failed = isItemFailing(readings[index], item);
     const ping = isPingItem(item);
     if (failed) {
       failingItems.push(item.name || item.key || 'Ítem sin datos');

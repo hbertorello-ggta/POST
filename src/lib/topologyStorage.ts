@@ -496,11 +496,12 @@ export function mergeLiveDeviceStatusIntoNodes(
   siteDevices: Device[]
 ): TopologyNode[] {
   const byId = new Map(siteDevices.map((d) => [d.id, d]));
-  return nodes.map((node) => {
+  let changed = false;
+  const next = nodes.map((node) => {
     if (!node.deviceId) return node;
     const dev = byId.get(node.deviceId);
     if (!dev) return node;
-    return {
+    const merged: TopologyNode = {
       ...node,
       status: dev.status,
       ip: dev.ip || node.ip,
@@ -515,7 +516,24 @@ export function mergeLiveDeviceStatusIntoNodes(
           ? `${dev.telemetry.uptimeDays}d`
           : node.uptimeText,
     };
+    // Mantiene la referencia si nada cambió: evita re-renders en cada polling.
+    if (
+      merged.status === node.status &&
+      merged.ip === node.ip &&
+      merged.modelName === node.modelName &&
+      merged.portsTotal === node.portsTotal &&
+      merged.portsActive === node.portsActive &&
+      merged.cpuUsagePercent === node.cpuUsagePercent &&
+      merged.vmCount === node.vmCount &&
+      merged.clientsConnected === node.clientsConnected &&
+      merged.uptimeText === node.uptimeText
+    ) {
+      return node;
+    }
+    changed = true;
+    return merged;
   });
+  return changed ? next : nodes;
 }
 
 export function formatZabbixReadingValue(

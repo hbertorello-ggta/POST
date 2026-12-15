@@ -14,7 +14,6 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  AlertOctagon,
   AlertTriangle,
   ArrowDown,
   ArrowLeft,
@@ -26,16 +25,12 @@ import {
   Monitor,
   Network,
   Plus,
-  Printer,
-  RefreshCw,
   RotateCcw,
   Save,
-  Server,
   Settings2,
   Sliders,
   Sparkles,
   Trash2,
-  Wifi,
   X,
   ZoomIn,
   ZoomOut,
@@ -46,7 +41,6 @@ import {
   Site,
   TopologyHoverItemBinding,
   TopologyLink,
-  TopologyLinkMetricBinding,
   TopologyNode,
   ZabbixItemReading,
 } from '../../types/monitoring';
@@ -69,7 +63,7 @@ import {
   saveSiteTopologyRemote,
 } from '../../lib/zabbixApi';
 import { buildSyntheticItemsForDevice } from '../../lib/itemClassification';
-import { evaluateNodeHealth } from '../../lib/topologyNodeHealth';
+import { evaluateNodeHealth, NodeHealthTone } from '../../lib/topologyNodeHealth';
 import { resolveNodeSprite, TOPOLOGY_SPRITE_GROUPS } from '../../lib/topologyAssets';
 import { StatusBadge } from '../common/StatusBadge';
 import { DeviceIcon } from '../common/DeviceIcon';
@@ -84,8 +78,32 @@ import {
 } from './TopologyItemPicker';
 import { TopologyConfirmModals } from './TopologyConfirmModals';
 import { computeTopDownLayout } from '../../lib/topologyLayout';
+import { deriveShortLabel } from '../../lib/topologyLabels';
 
 type PollIntervalOption = '1m' | '5m' | '10m' | 'Off';
+
+/**
+ * Icono lucide `rotate-cw-clock`. No existe en la version instalada de lucide-react,
+ * asi que se replica con el mismo trazo oficial (24x24, stroke 2, linecap round).
+ */
+function RotateCwClockIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 7v5l4 2" />
+      <path d="M16 8h5V3" />
+      <path d="m21 8-2.3-2.3A9.7 9.7 0 0 0 12 3a9 9 0 1 0 9 9" />
+    </svg>
+  );
+}
 
 const POLL_MS: Record<PollIntervalOption, number | null> = {
   '1m': 60_000,
@@ -114,6 +132,191 @@ const LOGICAL_NODE_PRESETS: LogicalNodePreset[] = [
   { type: 'printer', role: 'other', label: 'Impresoras', sublabel: 'Red Oficina', ip: '192.168.1.40' },
   { type: 'ups', role: 'power_distribution', label: 'UPS', sublabel: 'Respaldo Eléctrico', ip: '192.168.1.50' },
 ];
+
+interface LabelPillItem {
+  id: string;
+  text: string;
+  sublabel: string;
+  tone: NodeHealthTone;
+  isSelected: boolean;
+  isTarget: boolean;
+  showSublabel: boolean;
+}
+
+/**
+ * Capa de píldoras de etiquetas sobre la escena.
+ * Memoizada: las posiciones las escribe `applyLabelLayout` directo al DOM, así
+ * que arrastrar un nodo no debe re-renderizar esta lista.
+ */
+const TopologyLabelLayer = React.memo(function TopologyLabelLayer({
+  items,
+  isConfigMode,
+  connectingFromId,
+  overlayRefs,
+  onHoverNode,
+  onHoverNodeEnd,
+  onSelectNode,
+  onConnectStart,
+}: {
+  items: LabelPillItem[];
+  isConfigMode: boolean;
+  connectingFromId: string | null;
+  overlayRefs: React.MutableRefObject<Map<string, HTMLDivElement>>;
+  onHoverNode: (id: string) => void;
+  onHoverNodeEnd: (id: string) => void;
+  onSelectNode: (id: string) => void;
+  onConnectStart: (id: string, event: React.PointerEvent<HTMLButtonElement>) => void;
+}) {
+  return (
+    <>
+      {items.map((item) => (
+        <div
+          key={item.id}
+          ref={(el) => {
+            if (el) overlayRefs.current.set(item.id, el);
+            else overlayRefs.current.delete(item.id);
+          }}
+          style={{ left: 0, top: 0, opacity: 0 }}
+          className="absolute will-change-transform flex flex-col items-center gap-1"
+        >
+          <button
+            type="button"
+            onMouseEnter={() => onHoverNode(item.id)}
+            onMouseLeave={() => onHoverNodeEnd(item.id)}
+            onClick={() => onSelectNode(item.id)}
+            className={`px-2.5 py-1 theme-card text-[11px] font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+              item.isTarget
+                ? 'theme-btn-accent scale-110 ring-2 ring-[var(--accent-primary)]'
+                : item.isSelected
+                ? 'theme-card-elevated theme-text-primary ring-1 ring-[var(--accent-primary)]'
+                : 'theme-text-primary hover:border-[var(--accent-primary)]'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                item.tone === 'crit'
+                  ? 'bg-[var(--status-crit-text)] shadow-[0_0_8px_var(--status-crit-border)]'
+                  : item.tone === 'warn'
+                  ? 'bg-[var(--status-warn-text)] shadow-[0_0_8px_var(--status-warn-border)]'
+                  : item.tone === 'ok'
+                  ? 'bg-[var(--status-ok-text)] shadow-[0_0_8px_var(--status-ok-border)]'
+                  : 'bg-[var(--status-unknown-text)]'
+              }`}
+            />
+            <span className="flex flex-col items-start min-w-0 leading-tight">
+              <span className="max-w-[132px] truncate">{item.text}</span>
+              {item.showSublabel && (
+                <span className="max-w-[132px] truncate text-[9px] font-normal theme-text-muted">
+                  {item.sublabel}
+                </span>
+              )}
+            </span>
+          </button>
+
+          {isConfigMode && (
+            <button
+              type="button"
+              onPointerDown={(e) => onConnectStart(item.id, e)}
+              title="Hacé clic y arrastrá sin soltar hasta otro nodo para conectarlo"
+              className={`w-6 h-6 rounded-full flex items-center justify-center border transition-all cursor-crosshair shadow-md ${
+                connectingFromId === item.id
+                  ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)] scale-110'
+                  : 'bg-[var(--bg-surface)] text-[var(--accent-primary)] border-[var(--border-color)] hover:bg-[var(--accent-primary)] hover:text-[var(--text-on-accent)]'
+              }`}
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      ))}
+    </>
+  );
+});
+
+/**
+ * Lista de equipos Zabbix del panel de configuración.
+ * Memoizada: mover un nodo re-renderiza la vista, pero no esta lista de 66 filas.
+ */
+const ConfigDeviceList = React.memo(function ConfigDeviceList({
+  devices,
+  addedIds,
+  onAdd,
+}: {
+  devices: Device[];
+  addedIds: Set<string>;
+  onAdd: (device: Device) => void;
+}) {
+  return (
+    <>
+      {devices.map((d) => {
+        const added = addedIds.has(d.id);
+        return (
+          <button
+            key={d.id}
+            onClick={() => onAdd(d)}
+            disabled={added}
+            className={`w-full px-2.5 py-2 rounded-[var(--radius-button)] border text-left transition-all ${
+              added
+                ? 'opacity-40 cursor-not-allowed theme-btn'
+                : 'theme-btn hover:border-[var(--accent-primary)]'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <DeviceIcon type={d.type} className="w-4 h-4 theme-text-accent shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] font-semibold theme-text-primary truncate">
+                  {d.name}
+                </div>
+                <div className="text-[9px] font-mono theme-text-muted truncate">
+                  {d.ip} · {d.type}
+                </div>
+              </div>
+              {added ? (
+                <CheckCircle2 className="w-3.5 h-3.5 theme-text-accent shrink-0" />
+              ) : (
+                <Plus className="w-3.5 h-3.5 theme-text-accent shrink-0" />
+              )}
+            </div>
+          </button>
+        );
+      })}
+    </>
+  );
+});
+
+/** Minigráfico de actividad: memoizado para no recrear Recharts en cada arrastre. */
+const TrafficHistoryChart = React.memo(function TrafficHistoryChart({
+  points,
+}: {
+  points: { time: string; value: number }[];
+}) {
+  return (
+    <div className="h-24 w-full text-[var(--accent-primary)]">
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={points}>
+          <XAxis dataKey="time" hide />
+          <YAxis hide />
+          <RechartsTooltip
+            contentStyle={{
+              backgroundColor: 'var(--bg-surface-elevated)',
+              borderColor: 'var(--border-color)',
+              color: 'var(--text-primary)',
+              fontSize: '11px',
+            }}
+          />
+          <Area
+            type="monotone"
+            dataKey="value"
+            stroke="currentColor"
+            strokeWidth={2}
+            fill="currentColor"
+            fillOpacity={0.35}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+});
 
 interface NetworkTopologyViewProps {
   site: Site;
@@ -180,7 +383,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
   const [isResettingOpen, setIsResettingOpen] = useState(false);
 
   // Polling e ítems vivos de Zabbix
-  const [pollInterval, setPollInterval] = useState<PollIntervalOption>('1m');
+  const [pollInterval, setPollInterval] = useState<PollIntervalOption>('5m');
   const [isRefreshingItems, setIsRefreshingItems] = useState(false);
   const [liveItemsMap, setLiveItemsMap] = useState<Record<string, LiveZabbixItemValue>>({});
   const [trafficHistoryPoints, setTrafficHistoryPoints] = useState<{ time: string; value: number }[]>([]);
@@ -188,6 +391,12 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
   // Cámara 3D y Zoom
   const sceneRef = useRef<TopologySceneHandle>(null);
   const [zoomPercent, setZoomPercent] = useState(100);
+
+  // Nivel de detalle de las etiquetas según el zoom relativo al encaje.
+  // De lejos solo se ven los equipos (y las etiquetas importantes); de cerca,
+  // el alias corto y, al máximo, el detalle del modelo/IP.
+  const labelMode: 'minimal' | 'compact' | 'detailed' =
+    zoomPercent < 60 ? 'minimal' : zoomPercent < 115 ? 'compact' : 'detailed';
 
   // Drag-to-connect desde la flechita inferior de cada nodo
   const [connectingFromId, setConnectingFromId] = useState<string | null>(null);
@@ -256,6 +465,12 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     setNodes((prev) => mergeLiveDeviceStatusIntoNodes(prev, allSiteDevices));
   }, [allSiteDevices]);
 
+  // Espejos del estado para handlers estables (evitan re-renders por identidad).
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const linksRef = useRef(links);
+  linksRef.current = links;
+
   // Auto-guarda cambios en localStorage y debounced en PostgreSQL
   // (desactivado mientras Modo Configuración está activo; ahí se guarda solo al confirmar)
   const saveTimerRef = useRef<number | null>(null);
@@ -295,6 +510,12 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     return Array.from(ids);
   }, [nodes, links]);
 
+  // Clave estable: mover un nodo cambia el array pero no los ítems. El polling
+  // depende de la clave, no del array, para no re-lanzar requests al arrastrar.
+  const trackedItemKey = trackedItemIds.join(',');
+  const trackedItemIdsRef = useRef<string[]>(trackedItemIds);
+  trackedItemIdsRef.current = trackedItemIds;
+
   const seedLiveItems = useCallback((items: ZabbixItemReading[], hostid: string) => {
     setLiveItemsMap((prev) => {
       const next = { ...prev };
@@ -305,12 +526,15 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     });
   }, []);
 
+  // Identidad estable: lee los ítems desde un ref, así mover/editar nodos no
+  // recrea el callback ni reinicia el intervalo de polling.
   const refreshTrackedItems = useCallback(
     async (force: boolean) => {
-      if (trackedItemIds.length === 0) return;
+      const ids = trackedItemIdsRef.current;
+      if (ids.length === 0) return;
       setIsRefreshingItems(true);
       try {
-        const res = await fetchZabbixItemValuesBatch(trackedItemIds, force);
+        const res = await fetchZabbixItemValuesBatch(ids, force);
         setLiveItemsMap((prev) => {
           const next = { ...prev };
           for (const it of res.items) {
@@ -324,15 +548,16 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
         setIsRefreshingItems(false);
       }
     },
-    [trackedItemIds]
+    []
   );
 
   useEffect(() => {
     if (trackedItemIds.length === 0) return;
     setLiveItemsMap((prev) => {
-      const next = { ...prev };
+      let next: Record<string, LiveZabbixItemValue> | null = null;
       for (const id of trackedItemIds) {
-        if (!next[id]) {
+        if (!prev[id]) {
+          next = next ?? { ...prev };
           next[id] = {
             itemid: id,
             key: '',
@@ -343,10 +568,10 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
           } as LiveZabbixItemValue;
         }
       }
-      return next;
+      return next ?? prev;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackedItemIds.join(',')]);
+  }, [trackedItemKey]);
 
   useEffect(() => {
     void refreshTrackedItems(false);
@@ -354,7 +579,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     if (!ms) return;
     const t = window.setInterval(() => void refreshTrackedItems(false), ms);
     return () => window.clearInterval(t);
-  }, [refreshTrackedItems, pollInterval]);
+  }, [refreshTrackedItems, pollInterval, trackedItemKey]);
 
   // Evaluación en vivo de cada conexión (activo >0, estático 0, error rojo)
   const linkEvalMap = useMemo(() => {
@@ -377,6 +602,197 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     }
     return map;
   }, [nodes, liveItemsMap]);
+
+  // Metadatos de etiqueta: alias corto, prioridad y detalle según zoom.
+  // La prioridad decide qué etiqueta sobrevive cuando dos se superponen.
+  const labelMetaMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { text: string; sublabel: string; priority: number; detailed: boolean }
+    >();
+    const detailed = labelMode === 'detailed';
+    for (const node of nodes) {
+      const health = nodeHealthMap[node.id]?.tone;
+      let priority = 100;
+      if (
+        node.role === 'core' ||
+        node.role === 'border' ||
+        node.role === 'firewall' ||
+        node.role === 'router'
+      ) {
+        priority = 500;
+      }
+      if (health === 'warn') priority = Math.max(priority, 600);
+      if (health === 'crit') priority = Math.max(priority, 700);
+      if (connectTargetId === node.id) priority = 800;
+      if (hoveredNodeId === node.id) priority = 900;
+      if (selectedNodeId === node.id) priority = 1000;
+      map.set(node.id, {
+        text: deriveShortLabel(node),
+        sublabel: node.sublabel || node.ip,
+        priority,
+        detailed,
+      });
+    }
+    return map;
+  }, [nodes, nodeHealthMap, labelMode, hoveredNodeId, selectedNodeId, connectTargetId]);
+
+  // Etiqueta del nodo mientras se arrastra: se posiciona por DOM a partir de la
+  // última proyección conocida + delta de mundo * zoom. Sin re-render.
+  const labelDragRef = useRef<{ id: string; baseX: number; baseY: number; above: boolean } | null>(
+    null
+  );
+  const handleNodeDragFrame = useCallback(
+    (nodeId: string, dxWorld: number, dyWorld: number, zoom: number) => {
+      const el = nodeOverlayRefs.current.get(nodeId);
+      const base = latestNodeScreensRef.current[nodeId];
+      if (!el || !base) return;
+      let drag = labelDragRef.current;
+      if (!drag || drag.id !== nodeId) {
+        drag = { id: nodeId, baseX: base.x, baseY: base.y, above: Boolean(base.above) };
+        labelDragRef.current = drag;
+      }
+      const x = drag.baseX + dxWorld * zoom;
+      const y = drag.baseY + dyWorld * zoom;
+      el.style.opacity = '1';
+      el.style.pointerEvents = 'auto';
+      el.style.zIndex = '1000';
+      el.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, ${
+        drag.above ? '-100%' : '0'
+      })`;
+    },
+    []
+  );
+
+  // Píldoras de etiquetas: datos estables durante el arrastre (la posición la
+  // escribe `applyLabelLayout` en el DOM). La clave resume todo lo que cambia el
+  // contenido visual de la etiqueta.
+  const labelItemsKey = useMemo(
+    () =>
+      nodes
+        .map((n) => {
+          const meta = labelMetaMap.get(n.id);
+          return `${n.id}|${nodeHealthMap[n.id]?.tone ?? 'neutral'}|${meta?.text ?? ''}|${
+            meta?.sublabel ?? ''
+          }|${selectedNodeId === n.id ? 1 : 0}|${connectTargetId === n.id ? 1 : 0}`;
+        })
+        .join(';'),
+    [nodes, labelMetaMap, nodeHealthMap, selectedNodeId, connectTargetId]
+  );
+  const labelItems = useMemo<LabelPillItem[]>(
+    () =>
+      nodes.map((n) => {
+        const meta = labelMetaMap.get(n.id);
+        return {
+          id: n.id,
+          text: meta?.text ?? deriveShortLabel(n),
+          sublabel: meta?.sublabel ?? n.ip ?? '',
+          tone: nodeHealthMap[n.id]?.tone ?? 'neutral',
+          isSelected: selectedNodeId === n.id,
+          isTarget: connectTargetId === n.id,
+          showSublabel: labelMode === 'detailed' && Boolean(meta?.sublabel),
+        };
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [labelItemsKey]
+  );
+  const handleLabelHover = useCallback((id: string) => setHoveredNodeId(id), []);
+  const handleLabelHoverEnd = useCallback(
+    (id: string) => setHoveredNodeId((prev) => (prev === id ? null : prev)),
+    []
+  );
+  const handleLabelSelect = useCallback((id: string) => {
+    setSelectedNodeId(id);
+    setSelectedLinkId(null);
+    setShowNodeItemPicker(false);
+  }, []);
+  const handleConnectStart = useCallback(
+    (id: string, event: React.PointerEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      const rect = sceneSurfaceRef.current?.getBoundingClientRect();
+      setConnectingFromId(id);
+      if (rect) {
+        setConnectCursor({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+      }
+    },
+    []
+  );
+
+  const clampNumber = useCallback(
+    (value: number, min: number, max: number) => Math.min(max, Math.max(min, value)),
+    []
+  );
+
+  // Aplica posición, recorte de bordes y anticolisión de etiquetas sin
+  // re-renderizar React en cada frame de pan/zoom.
+  const applyLabelLayout = useCallback(
+    (screens: Record<string, ScreenPos>) => {
+      const surface = sceneSurfaceRef.current;
+      const surfaceWidth = surface?.clientWidth ?? 0;
+
+      const entries = Object.entries(screens).sort((a, b) => {
+        const pa = labelMetaMap.get(a[0])?.priority ?? 0;
+        const pb = labelMetaMap.get(b[0])?.priority ?? 0;
+        if (pb !== pa) return pb - pa;
+        return a[1].y - b[1].y;
+      });
+
+      const placed: { x1: number; y1: number; x2: number; y2: number }[] = [];
+
+      for (const [id, pos] of entries) {
+        const el = nodeOverlayRefs.current.get(id);
+        const meta = labelMetaMap.get(id);
+        if (!el) continue;
+
+        if (!pos.visible || !meta || (labelMode === 'minimal' && meta.priority < 500)) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          continue;
+        }
+
+        const textWidth = Math.min(136, 30 + meta.text.length * 6.1);
+        const sublabelWidth = meta.detailed
+          ? Math.min(136, 30 + meta.sublabel.length * 4.9)
+          : 0;
+        const width = Math.max(72, textWidth, sublabelWidth);
+        const height = meta.detailed ? 36 : 22;
+        const half = width / 2;
+        const x =
+          surfaceWidth > 0
+            ? clampNumber(pos.x, half + 8, Math.max(half + 8, surfaceWidth - half - 8))
+            : pos.x;
+        const top = pos.above ? pos.y - height : pos.y;
+        const box = { x1: x - half, y1: top, x2: x + half, y2: top + height };
+
+        const overlaps = placed.some(
+          (other) =>
+            box.x1 < other.x2 + 4 &&
+            box.x2 > other.x1 - 4 &&
+            box.y1 < other.y2 + 4 &&
+            box.y2 > other.y1 - 4
+        );
+        if (overlaps) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          continue;
+        }
+        placed.push(box);
+        el.style.zIndex = String(Math.round(meta.priority));
+        el.style.opacity = '1';
+        el.style.pointerEvents = 'auto';
+        el.style.transform = `translate3d(${x}px, ${pos.y}px, 0) translate(-50%, ${
+          pos.above ? '-100%' : '0'
+        })`;
+      }
+    },
+    [clampNumber, labelMetaMap, labelMode]
+  );
+
+  // Al cambiar el nivel de detalle o la selección/hover hay que reevaluar
+  // visibilidad y colisiones con las últimas posiciones proyectadas.
+  useEffect(() => {
+    applyLabelLayout(latestNodeScreensRef.current);
+  }, [applyLabelLayout, hoveredNodeId, selectedNodeId, connectTargetId]);
 
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -438,17 +854,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
       latestNodeScreensRef.current = nodeScreens;
       latestLinkScreensRef.current = linkScreens;
 
-      for (const [id, el] of nodeOverlayRefs.current.entries()) {
-        const pos = nodeScreens[id];
-        if (!pos || !pos.visible) {
-          el.style.opacity = '0';
-          el.style.pointerEvents = 'none';
-          continue;
-        }
-        el.style.opacity = '1';
-        el.style.pointerEvents = 'auto';
-        el.style.transform = `translate3d(${pos.x}px, ${pos.y}px, 0) translate(-50%, 0)`;
-      }
+      applyLabelLayout(nodeScreens);
 
       if (hoveredNodeId && nodeTooltipRef.current) {
         const pos = nodeScreens[hoveredNodeId];
@@ -476,7 +882,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
         }
       }
     },
-    [hoveredNodeId, hoveredLinkId]
+    [applyLabelLayout, hoveredNodeId, hoveredLinkId]
   );
 
   // Manejo de arrastre de conexión desde la flechita inferior de un nodo
@@ -598,25 +1004,64 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
   }, [connectingFromId, links, nodes, persistTopology, showToast, site.id]);
 
   // Acciones de edición de nodos y enlaces
+  // Arrastre: el estado solo recibe la posición final (la escena mueve sprite,
+  // enlaces y etiqueta por DOM). Guardar en localStorage/PostgreSQL en cada
+  // pointermove congelaba el arrastre.
+  const moveSaveTimerRef = useRef<number | null>(null);
+  const pendingMoveRef = useRef<{ nodes: TopologyNode[]; links: TopologyLink[] } | null>(null);
+
+  const flushPendingMove = useCallback(() => {
+    if (moveSaveTimerRef.current) {
+      window.clearTimeout(moveSaveTimerRef.current);
+      moveSaveTimerRef.current = null;
+    }
+    const pending = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    if (pending) persistTopology(pending.nodes, pending.links);
+  }, [persistTopology]);
+
+  useEffect(() => {
+    return () => {
+      if (moveSaveTimerRef.current) window.clearTimeout(moveSaveTimerRef.current);
+      const pending = pendingMoveRef.current;
+      pendingMoveRef.current = null;
+      if (pending) saveLocalSiteTopology(site.id, pending.nodes, pending.links);
+    };
+  }, [site.id]);
+
   const handleMoveNode = useCallback(
     (nodeId: string, x: number, y: number) => {
+      labelDragRef.current = null;
       setNodes((prev) => {
+        const current = prev.find((n) => n.id === nodeId);
+        if (current && current.x === x && current.y === y) return prev;
         const next = prev.map((n) => (n.id === nodeId ? { ...n, x, y } : n));
-        persistTopology(next, links);
+        pendingMoveRef.current = { nodes: next, links };
         return next;
       });
+      if (moveSaveTimerRef.current) window.clearTimeout(moveSaveTimerRef.current);
+      moveSaveTimerRef.current = window.setTimeout(flushPendingMove, 320);
     },
-    [links, persistTopology]
+    [flushPendingMove, links]
   );
 
-  // Hosts disponibles para agregar en Modo Configuración
-  const alreadyAddedDeviceIds = useMemo(
-    () => new Set(nodes.map((n) => n.deviceId).filter(Boolean) as string[]),
+  // Hosts disponibles para agregar en Modo Configuración.
+  // La clave evita recrear el Set en cada arrastre (solo cambia si cambia el set real).
+  const alreadyAddedDeviceIdsKey = useMemo(
+    () =>
+      Array.from(new Set(nodes.map((n) => n.deviceId).filter(Boolean) as string[]))
+        .sort()
+        .join(','),
     [nodes]
   );
+  const alreadyAddedDeviceIds = useMemo(
+    () =>
+      new Set<string>(alreadyAddedDeviceIdsKey ? alreadyAddedDeviceIdsKey.split(',') : []),
+    [alreadyAddedDeviceIdsKey]
+  );
 
-  const handleAddDeviceNode = (device: Device) => {
-    if (alreadyAddedDeviceIds.has(device.id)) return;
+  const handleAddDeviceNode = useCallback((device: Device) => {
+    if (nodesRef.current.some((n) => n.deviceId === device.id)) return;
     const newNode: TopologyNode = {
       id: `node-${device.id}`,
       deviceId: device.id,
@@ -633,14 +1078,14 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
       portsTotal: device.telemetry.portsTotal ?? device.telemetry.totalPorts,
       portsActive: device.telemetry.portsActive ?? device.telemetry.activePortsCount,
     };
-    const nextNodes = [...nodes, newNode];
+    const nextNodes = [...nodesRef.current, newNode];
     setNodes(nextNodes);
-    persistTopology(nextNodes, links, true);
+    persistTopology(nextNodes, linksRef.current, true);
     setSelectedNodeId(newNode.id);
     setCustomLabel('');
     setCustomIp('');
     showToast(`Equipo ${device.name} agregado al plano.`);
-  };
+  }, [customLabel, persistTopology, showToast, site.id]);
 
   const handleAddPresetNode = (preset: LogicalNodePreset) => {
     const newNode: TopologyNode = {
@@ -869,29 +1314,25 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
           <button
             onClick={() => void refreshTrackedItems(true)}
             disabled={isRefreshingItems}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-button)] text-xs font-semibold border theme-btn theme-text-accent disabled:opacity-50"
+            className="p-2 rounded-[var(--radius-button)] border theme-btn theme-text-accent disabled:opacity-50"
             title="Actualizar lecturas Zabbix ahora"
+            aria-label="Actualizar lecturas Zabbix ahora"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingItems ? 'animate-spin' : ''}`} />
-            Refrescar
+            <RotateCwClockIcon className={`w-4 h-4 ${isRefreshingItems ? 'animate-spin' : ''}`} />
           </button>
 
-          <div className="flex items-center rounded-[var(--radius-button)] border theme-btn overflow-hidden">
-            {(['1m', '5m', '10m', 'Off'] as PollIntervalOption[]).map((opt) => (
-              <button
-                key={opt}
-                onClick={() => setPollInterval(opt)}
-                className={`px-2 py-1 text-[10px] font-mono transition-colors ${
-                  pollInterval === opt
-                    ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
-                    : 'theme-text-muted hover:text-[var(--accent-primary)]'
-                }`}
-                title={opt === 'Off' ? 'Sin auto-refresco' : `Auto-refresco cada ${opt}`}
-              >
-                {opt}
-              </button>
-            ))}
-          </div>
+          <select
+            value={pollInterval}
+            onChange={(e) => setPollInterval(e.target.value as PollIntervalOption)}
+            className="theme-input px-2 py-1.5 text-xs font-mono text-center cursor-pointer"
+            title="Auto-refresco de lecturas Zabbix"
+            aria-label="Intervalo de auto-refresco de lecturas Zabbix"
+          >
+            <option value="1m">1m</option>
+            <option value="5m">5m</option>
+            <option value="10m">10m</option>
+            <option value="Off">off</option>
+          </select>
 
           {canEdit && (
             <button
@@ -1002,85 +1443,24 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
           }}
           onSelectLink={setSelectedLinkId}
           onMoveNode={handleMoveNode}
+          onMoveEnd={flushPendingMove}
+          onNodeDragFrame={handleNodeDragFrame}
           onZoomPercentChange={setZoomPercent}
           onProjectPositions={handleProjectPositions}
         />
 
         {/* Píldoras de etiquetas de cada nodo + flechita inferior en Modo Configuración */}
         <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden">
-          {nodes.map((node) => {
-            const tone = nodeHealthMap[node.id]?.tone ?? 'neutral';
-            const isSelected = selectedNodeId === node.id;
-            const isTarget = connectTargetId === node.id;
-
-            return (
-              <div
-                key={node.id}
-                ref={(el) => {
-                  if (el) nodeOverlayRefs.current.set(node.id, el);
-                  else nodeOverlayRefs.current.delete(node.id);
-                }}
-                style={{ left: 0, top: 0, opacity: 0 }}
-                className="absolute will-change-transform flex flex-col items-center gap-1"
-              >
-                <button
-                  type="button"
-                  onMouseEnter={() => setHoveredNodeId(node.id)}
-                  onMouseLeave={() => setHoveredNodeId((prev) => (prev === node.id ? null : prev))}
-                  onClick={() => {
-                    setSelectedNodeId(node.id);
-                    setSelectedLinkId(null);
-                    setShowNodeItemPicker(false);
-                  }}
-                  className={`px-2.5 py-1 theme-card text-[11px] font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
-                    isTarget
-                      ? 'theme-btn-accent scale-110 ring-2 ring-[var(--accent-primary)]'
-                      : isSelected
-                      ? 'theme-card-elevated theme-text-primary ring-1 ring-[var(--accent-primary)]'
-                      : 'theme-text-primary hover:border-[var(--accent-primary)]'
-                  }`}
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      tone === 'crit'
-                        ? 'bg-[var(--status-crit-text)] shadow-[0_0_8px_var(--status-crit-border)]'
-                        : tone === 'warn'
-                        ? 'bg-[var(--status-warn-text)] shadow-[0_0_8px_var(--status-warn-border)]'
-                        : tone === 'ok'
-                        ? 'bg-[var(--status-ok-text)] shadow-[0_0_8px_var(--status-ok-border)]'
-                        : 'bg-[var(--status-unknown-text)]'
-                    }`}
-                  />
-                  <span className="max-w-[140px] truncate">{node.label}</span>
-                </button>
-
-                {isConfigMode && (
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      const rect = sceneSurfaceRef.current?.getBoundingClientRect();
-                      setConnectingFromId(node.id);
-                      if (rect) {
-                        setConnectCursor({
-                          x: e.clientX - rect.left,
-                          y: e.clientY - rect.top,
-                        });
-                      }
-                    }}
-                    title="Hacé clic y arrastrá sin soltar hasta otro nodo para conectarlo"
-                    className={`w-6 h-6 rounded-full flex items-center justify-center border transition-all cursor-crosshair shadow-md ${
-                      connectingFromId === node.id
-                        ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)] scale-110'
-                        : 'bg-[var(--bg-surface)] text-[var(--accent-primary)] border-[var(--border-color)] hover:bg-[var(--accent-primary)] hover:text-[var(--text-on-accent)]'
-                    }`}
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
+          <TopologyLabelLayer
+            items={labelItems}
+            isConfigMode={isConfigMode}
+            connectingFromId={connectingFromId}
+            overlayRefs={nodeOverlayRefs}
+            onHoverNode={handleLabelHover}
+            onHoverNodeEnd={handleLabelHoverEnd}
+            onSelectNode={handleLabelSelect}
+            onConnectStart={handleConnectStart}
+          />
 
           {/* Línea SVG en vivo mientras arrastrás desde la flechita inferior */}
           {connectingFromId && connectStartScreen && connectCursor && (
@@ -1320,38 +1700,11 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
                       Sin equipos que coincidan.
                     </div>
                   ) : (
-                    filteredSiteDevices.map((d) => {
-                      const added = alreadyAddedDeviceIds.has(d.id);
-                      return (
-                        <button
-                          key={d.id}
-                          onClick={() => handleAddDeviceNode(d)}
-                          disabled={added}
-                          className={`w-full px-2.5 py-2 rounded-[var(--radius-button)] border text-left transition-all ${
-                            added
-                              ? 'opacity-40 cursor-not-allowed theme-btn'
-                              : 'theme-btn hover:border-[var(--accent-primary)]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <DeviceIcon type={d.type} className="w-4 h-4 theme-text-accent shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[11px] font-semibold theme-text-primary truncate">
-                                {d.name}
-                              </div>
-                              <div className="text-[9px] font-mono theme-text-muted truncate">
-                                {d.ip} · {d.type}
-                              </div>
-                            </div>
-                            {added ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 theme-text-accent shrink-0" />
-                            ) : (
-                              <Plus className="w-3.5 h-3.5 theme-text-accent shrink-0" />
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })
+                    <ConfigDeviceList
+                      devices={filteredSiteDevices}
+                      addedIds={alreadyAddedDeviceIds}
+                      onAdd={handleAddDeviceNode}
+                    />
                   )}
                 </>
               ) : (
@@ -1493,30 +1846,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
                       <span>Actividad / Métrica</span>
                       <span className="theme-text-accent">Última hora</span>
                     </div>
-                    <div className="h-24 w-full text-[var(--accent-primary)]">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart data={trafficHistoryPoints}>
-                          <XAxis dataKey="time" hide />
-                          <YAxis hide />
-                          <RechartsTooltip
-                            contentStyle={{
-                              backgroundColor: 'var(--bg-surface-elevated)',
-                              borderColor: 'var(--border-color)',
-                              color: 'var(--text-primary)',
-                              fontSize: '11px',
-                            }}
-                          />
-                          <Area
-                            type="monotone"
-                            dataKey="value"
-                            stroke="currentColor"
-                            strokeWidth={2}
-                            fill="currentColor"
-                            fillOpacity={0.35}
-                          />
-                        </AreaChart>
-                      </ResponsiveContainer>
-                    </div>
+                    <TrafficHistoryChart points={trafficHistoryPoints} />
                   </div>
 
                   {/* Ítems configurados para Hover */}
@@ -1612,6 +1942,17 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
                         }
                         className="theme-input w-full px-2 py-1 text-xs"
                         placeholder="Nombre del nodo"
+                      />
+                      <input
+                        type="text"
+                        value={selectedNode.shortLabel ?? ''}
+                        onChange={(e) =>
+                          handleUpdateNodeMeta(selectedNode.id, {
+                            shortLabel: e.target.value || undefined,
+                          })
+                        }
+                        className="theme-input w-full px-2 py-1 text-xs"
+                        placeholder={`Etiqueta corta (auto: ${deriveShortLabel(selectedNode)})`}
                       />
                       <input
                         type="text"
