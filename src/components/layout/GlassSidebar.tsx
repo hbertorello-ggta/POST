@@ -153,8 +153,8 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
           transformStyle: 'preserve-3d',
           transformOrigin: 'left center',
           background: 'var(--sidebar-bg)',
-          backdropFilter: 'var(--backdrop-blur)',
-          WebkitBackdropFilter: 'var(--backdrop-blur)',
+          backdropFilter: 'none',
+          WebkitBackdropFilter: 'none',
           boxShadow: 'var(--sidebar-shadow)',
           borderColor: 'var(--sidebar-border)',
           borderWidth: 'var(--border-width)',
@@ -471,8 +471,8 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
                         backgroundColor: 'var(--sidebar-popover-bg)',
                         color: 'var(--text-primary)',
                         boxShadow: 'var(--shadow-card)',
-                        backdropFilter: 'var(--backdrop-blur)',
-                        WebkitBackdropFilter: 'var(--backdrop-blur)',
+                        backdropFilter: 'none',
+                        WebkitBackdropFilter: 'none',
                       }}
                     >
                       {item.label}
@@ -603,8 +603,8 @@ export const GlassSidebar: React.FC<GlassSidebarProps> = ({
                     backgroundColor: 'var(--sidebar-popover-bg)',
                     color: 'var(--text-primary)',
                     boxShadow: 'var(--shadow-card)',
-                    backdropFilter: 'var(--backdrop-blur)',
-                    WebkitBackdropFilter: 'var(--backdrop-blur)',
+                    backdropFilter: 'none',
+                    WebkitBackdropFilter: 'none',
                   }}
                 >
                   <span

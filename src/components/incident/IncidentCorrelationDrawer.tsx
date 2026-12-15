@@ -203,7 +203,7 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
         </div>
 
         {/* Drawer Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto p-6 space-y-6" style={{ contain: 'layout style paint' }}>
           {activeTab === 'correlation' ? (
             <div className="space-y-6">
               {filteredIncidents.length === 0 ? (
@@ -219,6 +219,7 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
                     <div
                       key={inc.id}
                       className="p-5 rounded-2xl bg-slate-900/90 border border-rose-900/60 shadow-xl space-y-4 text-xs"
+                      style={{ contentVisibility: 'auto', containIntrinsicSize: '0 200px' }}
                     >
                       {/* Incident Title & Meta */}
                       <div className="flex items-start justify-between gap-3">
@@ -396,6 +397,7 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
                       ? 'bg-rose-950/30 border-rose-900/50 hover:border-rose-700'
                       : 'bg-amber-950/20 border-amber-900/40 hover:border-amber-700'
                   }`}
+                  style={{ contentVisibility: 'auto', containIntrinsicSize: '0 80px' }}
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">

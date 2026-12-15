@@ -501,7 +501,7 @@ export const ChatView: React.FC<{ onBackToOverview?: () => void }> = () => {
             </div>
           </div>
 
-          <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4" style={{ contain: 'layout style paint' }}>
             {!activeId && (
               <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
                 <Bot className="h-8 w-8" style={{ color: 'var(--accent-primary)' }} />
@@ -520,7 +520,9 @@ export const ChatView: React.FC<{ onBackToOverview?: () => void }> = () => {
               </div>
             )}
             {messages.map((message) => (
-              <MessageBubble key={message.id} message={message} />
+              <div key={message.id} style={{ contentVisibility: 'auto', containIntrinsicSize: '0 120px' }}>
+                <MessageBubble message={message} />
+              </div>
             ))}
           </div>
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense, lazy } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { viewVariants } from './lib/motion';
 import {
@@ -20,16 +20,19 @@ import { Navbar } from './components/layout/Navbar';
 import { Breadcrumbs } from './components/layout/Breadcrumbs';
 import { GlassSidebar, SidebarSectionId } from './components/layout/GlassSidebar';
 import { OverviewView } from './components/overview/OverviewView';
-import { SiteDetailView } from './components/site/SiteDetailView';
-import { GlobalAreaView } from './components/global/GlobalAreaView';
-import { NetworkTopologyView } from './components/topology/NetworkTopologyView';
-import { ThemesView } from './components/themes/ThemesView';
-import { SettingsView } from './components/settings/SettingsView';
-import { ChatView } from './components/chat/ChatView';
-import { DeviceDetailModal } from './components/device/DeviceDetailModal';
-import { IncidentCorrelationDrawer } from './components/incident/IncidentCorrelationDrawer';
-import { FloatingWindowManager } from './components/floating/FloatingWindowManager';
-import { GlobalCommandPalette } from './components/global/GlobalCommandPalette';
+
+// Code-split heavy views (loaded on demand)
+const SiteDetailView = lazy(() => import('./components/site/SiteDetailView').then(m => ({ default: m.SiteDetailView })));
+const GlobalAreaView = lazy(() => import('./components/global/GlobalAreaView').then(m => ({ default: m.GlobalAreaView })));
+const NetworkTopologyView = lazy(() => import('./components/topology/NetworkTopologyView').then(m => ({ default: m.NetworkTopologyView })));
+const ThemesView = lazy(() => import('./components/themes/ThemesView').then(m => ({ default: m.ThemesView })));
+const SettingsView = lazy(() => import('./components/settings/SettingsView').then(m => ({ default: m.SettingsView })));
+const ChatView = lazy(() => import('./components/chat/ChatView').then(m => ({ default: m.ChatView })));
+const DeviceDetailModal = lazy(() => import('./components/device/DeviceDetailModal').then(m => ({ default: m.DeviceDetailModal })));
+const IncidentCorrelationDrawer = lazy(() => import('./components/incident/IncidentCorrelationDrawer').then(m => ({ default: m.IncidentCorrelationDrawer })));
+const FloatingWindowManager = lazy(() => import('./components/floating/FloatingWindowManager').then(m => ({ default: m.FloatingWindowManager })));
+const GlobalCommandPalette = lazy(() => import('./components/global/GlobalCommandPalette').then(m => ({ default: m.GlobalCommandPalette })));
+
 import { sound } from './lib/audio';
 import { useAuth } from './lib/auth';
 import {
@@ -263,15 +266,15 @@ export default function App() {
   const currentCategory = CATEGORIES.find((c) => c.id === selectedCategoryId);
 
   // Handlers for Navigation
-  const handleNavigateHome = () => {
+  const handleNavigateHome = useCallback(() => {
     sound.playClick();
     setViewMode('overview');
     setSelectedSiteId('PLR');
     setSelectedAreaId('infraestructura');
     setSelectedCategoryId(undefined);
-  };
+  }, []);
 
-  const handleSelectSite = (siteId: string) => {
+  const handleSelectSite = useCallback((siteId: string) => {
     if (!isSiteAuthorized(siteId)) return;
     sound.playClick();
     const validSiteId = siteId as SiteId;
@@ -282,31 +285,31 @@ export default function App() {
     }
     setViewMode('site_detail');
     setSelectedCategoryId(undefined);
-  };
+  }, [isSiteAuthorized, selectedAreaId, allResolvableSites]);
 
-  const handleSelectGlobalArea = (areaId: FunctionalAreaId) => {
+  const handleSelectGlobalArea = useCallback((areaId: FunctionalAreaId) => {
     sound.playClick();
     setSelectedAreaId(areaId);
     setViewMode('global_area');
     setSelectedCategoryId(undefined);
-  };
+  }, []);
 
-  const handleSelectSiteArea = (siteId: SiteId, areaId: FunctionalAreaId) => {
+  const handleSelectSiteArea = useCallback((siteId: SiteId, areaId: FunctionalAreaId) => {
     if (!isSiteAuthorized(siteId)) return;
     sound.playClick();
     setSelectedSiteId(siteId);
     setSelectedAreaId(areaId);
     setViewMode('site_detail');
     setSelectedCategoryId(undefined);
-  };
+  }, [isSiteAuthorized]);
 
-  const handleOpenTopology = () => {
+  const handleOpenTopology = useCallback(() => {
     if (!can('topology.view')) return;
     sound.playClick();
     setViewMode('topology');
-  };
+  }, [can]);
 
-  const handleSidebarSelect = (section: SidebarSectionId) => {
+  const handleSidebarSelect = useCallback((section: SidebarSectionId) => {
     sound.playClick();
     if (section === 'asistente') {
       if (!can('assistant.use')) return;
@@ -317,13 +320,13 @@ export default function App() {
       if (!canViewSettings && !can('users.view')) return;
       setViewMode('settings');
     }
-  };
+  }, [can, canViewSettings]);
 
-  const handleSaveMonitoringConfig = (nextConfig: MonitoringConfig) => {
+  const handleSaveMonitoringConfig = useCallback((nextConfig: MonitoringConfig) => {
     const persisted = saveMonitoringConfig(nextConfig);
     setMonitoringConfig(persisted);
     void saveRemoteMonitoringConfig(persisted);
-  };
+  }, []);
 
   // Mantiene el modal y ventanas flotantes sincronizados con el último sondeo de Zabbix
   const activeModalDevice = useMemo(() => {
@@ -341,51 +344,48 @@ export default function App() {
   );
 
   // Device Detail Handlers
-  const handleOpenDeviceDetail = (device: Device) => {
+  const handleOpenDeviceDetail = useCallback((device: Device) => {
     sound.playClick();
     setSelectedDeviceForModal(device);
-  };
+  }, []);
 
-  const handleCloseDeviceDetail = () => {
+  const handleCloseDeviceDetail = useCallback(() => {
     setSelectedDeviceForModal(null);
-  };
+  }, []);
 
   // Floating Window Management Handlers
-  const handlePinFloatingWindow = (device: Device) => {
+  const handlePinFloatingWindow = useCallback((device: Device) => {
     sound.playClick();
-    if (floatingWindows.some((w) => w.device.id === device.id)) {
-      setFloatingWindows((prev) =>
-        prev.map((w) => (w.device.id === device.id ? { ...w, minimized: false } : w))
-      );
-      return;
-    }
+    setFloatingWindows((prev) => {
+      if (prev.some((w) => w.device.id === device.id)) {
+        return prev.map((w) => (w.device.id === device.id ? { ...w, minimized: false } : w));
+      }
+      const newWindow: FloatingWindowItem = {
+        id: `win-${device.id}-${Date.now()}`,
+        device,
+        period: '24h',
+        x: 80 + (prev.length % 5) * 40,
+        y: 120 + (prev.length % 5) * 40,
+        minimized: false,
+      };
+      return [...prev, newWindow];
+    });
+  }, []);
 
-    const newWindow: FloatingWindowItem = {
-      id: `win-${device.id}-${Date.now()}`,
-      device,
-      period: '24h',
-      x: 80 + (floatingWindows.length % 5) * 40,
-      y: 120 + (floatingWindows.length % 5) * 40,
-      minimized: false,
-    };
-
-    setFloatingWindows((prev) => [...prev, newWindow]);
-  };
-
-  const handleCloseFloatingWindow = (id: string) => {
+  const handleCloseFloatingWindow = useCallback((id: string) => {
     setFloatingWindows((prev) => prev.filter((w) => w.id !== id));
-  };
+  }, []);
 
-  const handleToggleMinimizeFloatingWindow = (id: string) => {
+  const handleToggleMinimizeFloatingWindow = useCallback((id: string) => {
     setFloatingWindows((prev) =>
       prev.map((w) => (w.id === id ? { ...w, minimized: !w.minimized } : w))
     );
-  };
+  }, []);
 
-  const handleToggleSound = () => {
+  const handleToggleSound = useCallback(() => {
     const newState = sound.toggle();
     setIsSoundEnabled(newState);
-  };
+  }, []);
 
   // Direccion de la transicion: entrar a un nivel mas profundo = zoom in, volver = zoom out.
   const VIEW_DEPTH: Record<string, number> = {
@@ -408,6 +408,35 @@ export default function App() {
       : viewMode === 'global_area'
       ? `global_area-${selectedAreaId}`
       : viewMode;
+
+  // Suspense fallbacks for lazy-loaded views
+  const ViewLoadingFallback = () => (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+      <div className="theme-card p-8 flex flex-col items-center justify-center text-center space-y-3">
+        <div className="w-8 h-8 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
+        <div className="text-sm font-bold theme-heading">Cargando vista...</div>
+        <div className="text-xs theme-text-muted font-mono">Descargando componentes bajo demanda</div>
+      </div>
+    </div>
+  );
+
+  const ModalLoadingFallback = () => (
+    <div className="fixed inset-0 flex items-center justify-center z-50 bg-black/50">
+      <div className="theme-card p-8 flex flex-col items-center justify-center text-center space-y-3">
+        <div className="w-8 h-8 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
+        <div className="text-sm font-bold theme-heading">Cargando modal...</div>
+      </div>
+    </div>
+  );
+
+  const DrawerLoadingFallback = () => (
+    <div className="fixed inset-0 flex items-end justify-end z-40">
+      <div className="theme-card w-full max-w-md p-6 flex flex-col items-center justify-center text-center space-y-3">
+        <div className="w-8 h-8 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
+        <div className="text-sm font-bold theme-heading">Cargando panel...</div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="min-h-screen flex flex-col theme-app-shell">
@@ -554,70 +583,84 @@ export default function App() {
               />
             )}
 
-            {viewMode === 'chat' && <ChatView onBackToOverview={handleNavigateHome} />}
+            {viewMode === 'chat' && (
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <ChatView onBackToOverview={handleNavigateHome} />
+              </Suspense>
+            )}
 
             {viewMode === 'settings' && (
-              <SettingsView
-                availableSites={visibleSiteCatalog}
-                allDevices={sourceDevices.filter((d) => isSiteAuthorized(String(d.siteId)))}
-                enabledDevicesCount={enabledDevices.length}
-                monitoringConfig={monitoringConfig}
-                onSaveMonitoringConfig={handleSaveMonitoringConfig}
-                onBackToOverview={handleNavigateHome}
-              />
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <SettingsView
+                  availableSites={visibleSiteCatalog}
+                  allDevices={sourceDevices.filter((d) => isSiteAuthorized(String(d.siteId)))}
+                  enabledDevicesCount={enabledDevices.length}
+                  monitoringConfig={monitoringConfig}
+                  onSaveMonitoringConfig={handleSaveMonitoringConfig}
+                  onBackToOverview={handleNavigateHome}
+                />
+              </Suspense>
             )}
 
             {viewMode === 'themes' && (
-              <ThemesView
-                activeThemeId={activeThemeId}
-                fontOverride={fontOverride}
-                onSelectTheme={(id) => {
-                  sound.playClick();
-                  setActiveThemeId(id);
-                }}
-                onChangeFontOverride={(fontId) => {
-                  sound.playClick();
-                  setFontOverride(fontId);
-                }}
-                onBackToOverview={handleNavigateHome}
-              />
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <ThemesView
+                  activeThemeId={activeThemeId}
+                  fontOverride={fontOverride}
+                  onSelectTheme={(id) => {
+                    sound.playClick();
+                    setActiveThemeId(id);
+                  }}
+                  onChangeFontOverride={(fontId) => {
+                    sound.playClick();
+                    setFontOverride(fontId);
+                  }}
+                  onBackToOverview={handleNavigateHome}
+                />
+              </Suspense>
             )}
 
             {viewMode === 'site_detail' && currentSite && (
-              <SiteDetailView
-                site={currentSite}
-                allFunctionalAreas={FUNCTIONAL_AREAS}
-                categories={CATEGORIES}
-                devices={enabledDevices}
-                initialAreaId={selectedAreaId}
-                onBackToOverview={handleNavigateHome}
-                onSelectDevice={handleOpenDeviceDetail}
-                onOpenTopology={handleOpenTopology}
-                onPinFloatingWindow={handlePinFloatingWindow}
-                canViewTopology={can('topology.view')}
-              />
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <SiteDetailView
+                  site={currentSite}
+                  allFunctionalAreas={FUNCTIONAL_AREAS}
+                  categories={CATEGORIES}
+                  devices={enabledDevices}
+                  initialAreaId={selectedAreaId}
+                  onBackToOverview={handleNavigateHome}
+                  onSelectDevice={handleOpenDeviceDetail}
+                  onOpenTopology={handleOpenTopology}
+                  onPinFloatingWindow={handlePinFloatingWindow}
+                  canViewTopology={can('topology.view')}
+                />
+              </Suspense>
             )}
 
             {viewMode === 'global_area' && currentArea && (
-              <GlobalAreaView
-                areaId={selectedAreaId}
-                sites={visibleConfiguredSites}
-                devices={enabledDevices}
-                functionalAreas={FUNCTIONAL_AREAS}
-                onBackToOverview={handleNavigateHome}
-                onSelectSiteArea={handleSelectSiteArea}
-              />
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <GlobalAreaView
+                  areaId={selectedAreaId}
+                  sites={visibleConfiguredSites}
+                  devices={enabledDevices}
+                  functionalAreas={FUNCTIONAL_AREAS}
+                  onBackToOverview={handleNavigateHome}
+                  onSelectSiteArea={handleSelectSiteArea}
+                />
+              </Suspense>
             )}
 
             {viewMode === 'topology' && currentSite && (
-              <NetworkTopologyView
-                key={`topology-${currentSite.id}`}
-                site={currentSite}
-                allSiteDevices={enabledDevices.filter((d) => d.siteId === selectedSiteId)}
-                onSelectDevice={handleOpenDeviceDetail}
-                onBackToSite={() => setViewMode('site_detail')}
-                canEdit={can('topology.edit')}
-              />
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <NetworkTopologyView
+                  key={`topology-${currentSite.id}`}
+                  site={currentSite}
+                  allSiteDevices={enabledDevices.filter((d) => d.siteId === selectedSiteId)}
+                  onSelectDevice={handleOpenDeviceDetail}
+                  onBackToSite={() => setViewMode('site_detail')}
+                  canEdit={can('topology.edit')}
+                />
+              </Suspense>
             )}
         </motion.div>
         )}
@@ -626,66 +669,74 @@ export default function App() {
       {/* Modal: Device Complete Technical Diagnostics */}
       <AnimatePresence>
         {activeModalDevice && (
-          <DeviceDetailModal
-            key="device-modal"
-            device={activeModalDevice}
-            monitoringConfig={monitoringConfig}
-            onClose={handleCloseDeviceDetail}
-            onPinFloatingWindow={handlePinFloatingWindow}
-            onOpenTopology={handleOpenTopology}
-          />
+          <Suspense fallback={<ModalLoadingFallback />}>
+            <DeviceDetailModal
+              key="device-modal"
+              device={activeModalDevice}
+              monitoringConfig={monitoringConfig}
+              onClose={handleCloseDeviceDetail}
+              onPinFloatingWindow={handlePinFloatingWindow}
+              onOpenTopology={handleOpenTopology}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* Drawer: Incident Correlation, Root Cause & Power/UPS Assessment */}
-      <IncidentCorrelationDrawer
-        isOpen={isIncidentsDrawerOpen}
-        onClose={() => setIsIncidentsDrawerOpen(false)}
-        incidents={enabledIncidents}
-        sites={visibleResolvableSites}
-        devices={enabledDevices}
-        onSelectDevice={handleOpenDeviceDetail}
-        onSelectSite={handleSelectSite}
-      />
+      <Suspense fallback={<DrawerLoadingFallback />}>
+        <IncidentCorrelationDrawer
+          isOpen={isIncidentsDrawerOpen}
+          onClose={() => setIsIncidentsDrawerOpen(false)}
+          incidents={enabledIncidents}
+          sites={visibleResolvableSites}
+          devices={enabledDevices}
+          onSelectDevice={handleOpenDeviceDetail}
+          onSelectSite={handleSelectSite}
+        />
+      </Suspense>
 
       {/* Floating Draggable Diagnostic Windows Layer */}
-      <FloatingWindowManager
-        windows={syncedFloatingWindows}
-        onCloseWindow={handleCloseFloatingWindow}
-        onToggleMinimize={handleToggleMinimizeFloatingWindow}
-        onUpdatePosition={(id: string, x: number, y: number) => {
-          setFloatingWindows((prev) =>
-            prev.map((w) => (w.id === id ? { ...w, x, y } : w))
-          );
-        }}
-        onUpdatePeriod={(id: string, period: MetricPeriod) => {
-          setFloatingWindows((prev) =>
-            prev.map((w) => (w.id === id ? { ...w, period } : w))
-          );
-        }}
-        onOpenDeviceDetail={handleOpenDeviceDetail}
-      />
+      <Suspense fallback={<div />}>
+        <FloatingWindowManager
+          windows={syncedFloatingWindows}
+          onCloseWindow={handleCloseFloatingWindow}
+          onToggleMinimize={handleToggleMinimizeFloatingWindow}
+          onUpdatePosition={(id: string, x: number, y: number) => {
+            setFloatingWindows((prev) =>
+              prev.map((w) => (w.id === id ? { ...w, x, y } : w))
+            );
+          }}
+          onUpdatePeriod={(id: string, period: MetricPeriod) => {
+            setFloatingWindows((prev) =>
+              prev.map((w) => (w.id === id ? { ...w, period } : w))
+            );
+          }}
+          onOpenDeviceDetail={handleOpenDeviceDetail}
+        />
+      </Suspense>
 
       {/* Global Command Palette (F-07) */}
-      <GlobalCommandPalette
-        isOpen={isPaletteOpen}
-        onClose={handleClosePalette}
-        devices={enabledDevices}
-        sites={visibleConfiguredSites}
-        enabledSites={monitoringConfig.enabledSites as SiteId[]}
-        enabledAreas={FUNCTIONAL_AREAS.map((a) => a.id) as FunctionalAreaId[]}
-        onSelectDevice={handleOpenDeviceDetail}
-        onSelectSite={handleSelectSite}
-        onNavigateHome={handleNavigateHome}
-        onNavigateGlobalArea={handleSelectGlobalArea}
-        onOpenSettings={() => {
-          sound.playClick();
-          setViewMode('settings');
-        }}
-        onTogglePause={handleTogglePause}
-        isPaused={isPaused}
-        isLive={zabbix.isLive}
-      />
+      <Suspense fallback={<div />}>
+        <GlobalCommandPalette
+          isOpen={isPaletteOpen}
+          onClose={handleClosePalette}
+          devices={enabledDevices}
+          sites={visibleConfiguredSites}
+          enabledSites={monitoringConfig.enabledSites as SiteId[]}
+          enabledAreas={FUNCTIONAL_AREAS.map((a) => a.id) as FunctionalAreaId[]}
+          onSelectDevice={handleOpenDeviceDetail}
+          onSelectSite={handleSelectSite}
+          onNavigateHome={handleNavigateHome}
+          onNavigateGlobalArea={handleSelectGlobalArea}
+          onOpenSettings={() => {
+            sound.playClick();
+            setViewMode('settings');
+          }}
+          onTogglePause={handleTogglePause}
+          isPaused={isPaused}
+          isLive={zabbix.isLive}
+        />
+      </Suspense>
     </div>
   );
 }

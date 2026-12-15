@@ -175,15 +175,20 @@ export interface UseZabbixLiveResult {
   error: string | null;
   lastSyncAt: string | null;
   refresh: (force?: boolean) => Promise<void>;
+  // Memoized selectors for specific data slices (reduce re-renders)
+  sites: Site[];
+  devices: Device[];
+  incidents: IncidentCorrelation[];
+  stats: ZabbixDashboardResponse['stats'] | null;
 }
 
 /**
  * Hook de sincronización en tiempo real contra el backend de Zabbix.
- * Realiza polling periódico mientras la pestaña está visible y permite recarga forzada.
- * Respeta el estado de pausa para detener el polling automático.
+ * Realiza polling adaptativo: intervalo base 15s, se acelera a 5s si hay problemas críticos/activos,
+ * y se reduce a 30s cuando todo está normal. Respeta visibilidad y pausa.
  */
 export function useZabbixLive(
-  pollIntervalMs = 15_000,
+  basePollIntervalMs = 15_000,
   isPaused: boolean = false
 ): UseZabbixLiveResult {
   const [data, setData] = useState<ZabbixDashboardResponse | null>(null);
@@ -192,6 +197,27 @@ export function useZabbixLive(
   const [error, setError] = useState<string | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const inFlightRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+  const currentIntervalRef = useRef(basePollIntervalMs);
+
+  const computeInterval = useCallback((snapshot: ZabbixDashboardResponse | null): number => {
+    if (!snapshot) return basePollIntervalMs;
+    const hasCritical = snapshot.sites?.some((s) => s.status === 'critical') ?? false;
+    const hasWarning = snapshot.sites?.some((s) => s.status === 'warning') ?? false;
+    const activeProblems = snapshot.stats?.activeProblems ?? 0;
+    if (hasCritical || activeProblems > 10) return 5_000;    // crítico: 5s
+    if (hasWarning || activeProblems > 0) return 10_000;     // warning: 10s
+    return 30_000;                                           // normal: 30s
+  }, [basePollIntervalMs]);
+
+  const reschedule = useCallback((intervalMs: number) => {
+    if (timerRef.current) window.clearInterval(timerRef.current);
+    currentIntervalRef.current = intervalMs;
+    timerRef.current = window.setInterval(() => {
+      if (isPaused || document.visibilityState === 'hidden') return;
+      void load(false);
+    }, intervalMs);
+  }, [isPaused]);
 
   const load = useCallback(async (force = false) => {
     if (inFlightRef.current && !force) return;
@@ -203,38 +229,38 @@ export function useZabbixLive(
       setData(snapshot);
       setError(null);
       setLastSyncAt(snapshot.fetchedAt);
+      // Reprogramar timer con intervalo adaptativo (solo si no es force)
+      if (!force) reschedule(computeInterval(snapshot));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error conectando con Zabbix');
+      if (!force) reschedule(basePollIntervalMs);
     } finally {
       inFlightRef.current = false;
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [reschedule, computeInterval, basePollIntervalMs]);
 
   useEffect(() => {
     void load(false);
 
-    const timer = window.setInterval(() => {
-      // Skip polling when paused or tab is not visible
-      if (isPaused || document.visibilityState === 'hidden') return;
-      void load(false);
-    }, pollIntervalMs);
-
     const onVisibility = () => {
-      // Skip refresh when paused
       if (isPaused) return;
       if (document.visibilityState === 'visible') {
         void load(false);
+        reschedule(currentIntervalRef.current);
+      } else if (timerRef.current) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
-      window.clearInterval(timer);
+      if (timerRef.current) window.clearInterval(timerRef.current);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [load, pollIntervalMs, isPaused]);
+  }, [load, reschedule, isPaused]);
 
   return {
     data,
@@ -245,5 +271,10 @@ export function useZabbixLive(
     error,
     lastSyncAt,
     refresh: (force = true) => load(force),
+    // Memoized selectors - prevent re-renders when accessing specific slices
+    sites: data?.sites ?? [],
+    devices: data?.devices ?? [],
+    incidents: data?.incidents ?? [],
+    stats: data?.stats ?? null,
   };
 }

@@ -260,6 +260,7 @@ const ConfigDeviceList = React.memo(function ConfigDeviceList({
                 ? 'opacity-40 cursor-not-allowed theme-btn'
                 : 'theme-btn hover:border-[var(--accent-primary)]'
             }`}
+            style={{ contentVisibility: 'auto', containIntrinsicSize: '0 50px' }}
           >
             <div className="flex items-center gap-2">
               <DeviceIcon type={d.type} className="w-4 h-4 theme-text-accent shrink-0" />

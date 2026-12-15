@@ -380,14 +380,20 @@ export function buildCorrelatedIncidents(devices, sitesMap) {
 
 /**
  * Consulta Zabbix en tiempo real y arma el snapshot completo de sitios, dispositivos e incidentes.
+ * Optimizado: filtra por sitios autorizados y usa paginación para limitar payload.
  */
-export async function fetchLiveDashboard(zabbix, { dbSites = [], categories = [], hostConfigs = [], userSiteCodes = [], force = false } = {}) {
+export async function fetchLiveDashboard(zabbix, { dbSites = [], categories = [], hostConfigs = [], userSiteCodes = [], force = false, limit = 2000 } = {}) {
   const ttl = force ? 0 : 15_000;
   const nowSec = Math.floor(Date.now() / 1000);
 
+  // Construir filtro de tags para host.get: solo sitios que el usuario puede ver
+  const siteTags = userSiteCodes.length > 0
+    ? userSiteCodes.map((code) => ({ tag: 'sitio', value: code, operator: 1 }))
+    : [];
+
   const [rawHosts, rawProblems, rawItems] = await Promise.all([
     zabbix.cached(
-      'live:hosts',
+      `live:hosts:${userSiteCodes.join(',') || 'all'}`,
       ttl,
       () =>
         zabbix.rpc('host.get', {
@@ -395,12 +401,14 @@ export async function fetchLiveDashboard(zabbix, { dbSites = [], categories = []
           selectTags: ['tag', 'value'],
           selectInterfaces: ['ip', 'type', 'main', 'available', 'error'],
           filter: { status: 0 },
+          ...(siteTags.length > 0 ? { tags: siteTags, evaltype: 0 } : {}),
           sortfield: 'name',
+          limit,
         }),
       { force }
     ),
     zabbix.cached(
-      'live:problems',
+      `live:problems:${userSiteCodes.join(',') || 'all'}`,
       ttl,
       () =>
         zabbix.rpc('problem.get', {
@@ -410,16 +418,18 @@ export async function fetchLiveDashboard(zabbix, { dbSites = [], categories = []
           sortfield: ['eventid'],
           sortorder: 'DESC',
           limit: 500,
+          ...(siteTags.length > 0 ? { tags: siteTags, evaltype: 0 } : {}),
         }),
       { force }
     ),
     zabbix.cached(
-      'live:summary_items',
+      `live:summary_items:${userSiteCodes.join(',') || 'all'}`,
       ttl,
       () =>
         zabbix.rpc('item.get', {
           output: ['hostid', 'itemid', 'key_', 'lastvalue', 'units', 'lastclock'],
           filter: { status: 0, key_: SUMMARY_ITEM_KEYS },
+          ...(siteTags.length > 0 ? { tags: siteTags, evaltype: 0 } : {}),
         }),
       { force }
     ),

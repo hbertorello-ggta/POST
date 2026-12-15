@@ -32,14 +32,15 @@ export const popVariants: Variants = {
   exit: { opacity: 0, scale: 0.96, y: 4, transition: { duration: 0.15, ease: EASE_IN } },
 };
 
-// Cambio de pantalla. custom: 1 = entrar (zoom in), -1 = volver (zoom out).
+// Cambio de pantalla. custom: 1 = entrar, -1 = volver.
+// Solo fade + slide ligero (sin scale) para evitar jank en navegación.
 export const viewVariants: Variants = {
-  initial: (dir: number) => ({ opacity: 0, scale: dir > 0 ? 0.97 : 1.03 }),
-  animate: { opacity: 1, scale: 1, transition: { duration: 0.3, ease: EASE_OUT } },
+  initial: (dir: number) => ({ opacity: 0, y: dir > 0 ? 8 : -8 }),
+  animate: { opacity: 1, y: 0, transition: { duration: 0.18, ease: EASE_OUT } },
   exit: (dir: number) => ({
     opacity: 0,
-    scale: dir > 0 ? 1.02 : 0.98,
-    transition: { duration: 0.15, ease: EASE_IN },
+    y: dir > 0 ? -6 : 6,
+    transition: { duration: 0.12, ease: EASE_IN },
   }),
 };
 

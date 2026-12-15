@@ -262,6 +262,14 @@ export function applyThemeToDocument(themeId: ThemeId, fontOverride: FontOverrid
     metaTheme.setAttribute('content', def.metaThemeColor);
   }
 
+  // Ensure fonts for this theme are loaded (non-blocking, deduped)
+  try {
+    const w = window as unknown as { __POST_FONTS__?: { ensure: (theme: string, override: string) => void } };
+    w.__POST_FONTS__?.ensure(themeId, fontOverride);
+  } catch {
+    // no-op if font loader not available
+  }
+
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, themeId);
     window.localStorage.setItem(FONT_OVERRIDE_STORAGE_KEY, fontOverride);

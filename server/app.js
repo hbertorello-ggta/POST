@@ -1,5 +1,5 @@
 import Fastify from 'fastify';
-import { pool as defaultPool } from './db.js';
+import { pool as defaultPool, cachedQuery, invalidateQueryCache } from './db.js';
 import { ZabbixError } from './zabbix.js';
 import { classify, matchesCondition, validateRules } from './classify.js';
 import { fetchHostDetailTelemetry, fetchHostHistory, fetchLiveDashboard, fetchZabbixItemValues } from './zabbixData.js';
@@ -215,7 +215,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
 
   // ---- Sitios (catalogo) ----
   app.get('/api/sites', { preHandler: requirePermission('monitoring.sites.view') }, async (req) => {
-    const { rows } = await query('SELECT ' + SITE_COLS + ' FROM sites ORDER BY sort_order, code');
+    const { rows } = await cachedQuery('SELECT ' + SITE_COLS + ' FROM sites ORDER BY sort_order, code');
     if (superadmin(req)) return rows;
     const allowed = new Set(req.auth.siteCodes ?? []);
     return rows.filter((s) => allowed.has(s.code));
@@ -231,6 +231,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
         'INSERT INTO sites(code,name,location,active,sort_order) VALUES ($1,$2,$3,$4,$5) RETURNING *',
         [c, name.trim(), location, active, sort_order]
       );
+      invalidateQueryCache('sites');
       await audit(pool, req, {
         action: 'site.create',
         targetType: 'site',
@@ -255,6 +256,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
       [code, name, location, active, sort_order]
     );
     if (!rows[0]) return reply.code(404).send({ error: 'Sitio no encontrado' });
+    invalidateQueryCache('sites');
     await audit(pool, req, {
       action: 'site.update',
       targetType: 'site',
@@ -311,7 +313,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
   });
 
   // ---- Categorias de dispositivo (reglas de tags editables) ----
-  const loadCategories = async () => (await query('SELECT ' + CAT_COLS + ' FROM device_categories ORDER BY sort_order, code')).rows;
+  const loadCategories = async () => (await cachedQuery('SELECT ' + CAT_COLS + ' FROM device_categories ORDER BY sort_order, code')).rows;
 
   app.get('/api/categories', { preHandler: requirePermission('monitoring.hosts.view') }, async () => loadCategories());
 
@@ -327,6 +329,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
           'VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ' + CAT_COLS,
         [code, label.trim(), icon, priority, JSON.stringify(rules), active, sort_order]
       );
+      invalidateQueryCache('device_categories');
       await audit(pool, req, {
         action: 'category.create',
         targetType: 'category',
@@ -351,6 +354,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
       [req.params.code, label, icon, priority, rules === undefined ? null : JSON.stringify(rules), active, sort_order]
     );
     if (!rows[0]) return reply.code(404).send({ error: 'Categoria no encontrada' });
+    invalidateQueryCache('device_categories');
     await audit(pool, req, {
       action: 'category.update',
       targetType: 'category',
@@ -400,6 +404,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
           'ON CONFLICT (user_id,hostid) DO UPDATE SET display_name=$3, category_code=$4, criticality=$5, hidden=$6, updated_at=now()',
         [user, hostid, next.display_name, next.category_code, next.criticality, next.hidden]
       );
+      invalidateQueryCache('host_config');
     } catch (e) {
       if (e.code === '23503') return bad(reply, 'La categoria no existe');
       throw e;
@@ -416,6 +421,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
   app.delete('/api/hosts/:hostid/config', { preHandler: requirePermission('monitoring.hosts.configure') }, async (req, reply) => {
     await access.assertHost(req.auth, req.params.hostid);
     await query('DELETE FROM host_config WHERE user_id=$1 AND hostid=$2', [req.auth.user.id, req.params.hostid]);
+    invalidateQueryCache('host_config');
     return reply.code(204).send();
   });
 
@@ -440,7 +446,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
     }));
     const [categories, cfgRows] = await Promise.all([
       loadCategories(),
-      query('SELECT hostid, display_name, category_code, criticality, hidden FROM host_config WHERE user_id = $1', [req.auth.user.id]),
+      cachedQuery('SELECT hostid, display_name, category_code, criticality, hidden FROM host_config WHERE user_id = $1', [req.auth.user.id]),
     ]);
     const cfg = new Map(cfgRows.rows.map((r) => [r.hostid, r]));
 
@@ -524,21 +530,48 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
   });
 
   // ---- Datos en tiempo real de Zabbix (dashboard, telemetria e historico) ----
+  // Cache en memoria por combinación de sitios autorizados (key = siteCodes ordenados + userId)
+  const dashboardCache = new Map();
+  const DASHBOARD_CACHE_TTL = 10_000; // 10s cache para usuarios con mismos sitios
+
   app.get('/api/zabbix/dashboard', { preHandler: requirePermission('monitoring.dashboard.view') }, async (req) => {
     const force = flag(req.query?.force);
+    const limit = Math.min(5000, Math.max(100, Number(req.query?.limit ?? 2000))); // paginación opcional
     const [sitesRes, categories, cfgRes] = await Promise.all([
-      query('SELECT ' + SITE_COLS + ' FROM sites ORDER BY sort_order, code'),
+      cachedQuery('SELECT ' + SITE_COLS + ' FROM sites ORDER BY sort_order, code'),
       loadCategories(),
-      query('SELECT hostid, display_name, category_code, criticality, hidden FROM host_config WHERE user_id = $1', [req.auth.user.id]),
+      cachedQuery('SELECT hostid, display_name, category_code, criticality, hidden FROM host_config WHERE user_id = $1', [req.auth.user.id]),
     ]);
     const dbSites = superadmin(req) ? sitesRes.rows : sitesRes.rows.filter((s) => (req.auth.siteCodes ?? []).includes(s.code));
+    const userSiteCodes = req.auth.siteCodes ?? [];
+    const cacheKey = `${req.auth.user.id}:${userSiteCodes.sort().join(',')}`;
+
+    if (!force) {
+      const cached = dashboardCache.get(cacheKey);
+      if (cached && cached.expires > Date.now()) {
+        return access.filterDashboard(cached.data, req.auth);
+      }
+    }
+
     const data = await fetchLiveDashboard(zabbix, {
       dbSites,
       categories,
       hostConfigs: cfgRes.rows,
-      userSiteCodes: req.auth.siteCodes ?? [],
+      userSiteCodes,
       force,
+      limit,
     });
+
+    dashboardCache.set(cacheKey, { data, expires: Date.now() + DASHBOARD_CACHE_TTL });
+
+    // Limpieza periódica simple
+    if (dashboardCache.size > 100) {
+      const now = Date.now();
+      for (const [k, v] of dashboardCache.entries()) {
+        if (v.expires <= now) dashboardCache.delete(k);
+      }
+    }
+
     return access.filterDashboard(data, req.auth);
   });
 

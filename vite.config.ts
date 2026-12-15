@@ -43,21 +43,19 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks: {
-          vendor: ['react', 'react-dom', 'react-router-dom'],
-          ui: ['@radix-ui/react-dialog', '@radix-ui/react-dropdown-menu', '@radix-ui/react-tooltip'],
+          vendor: ['react', 'react-dom'],
           charts: ['recharts'],
-          topology: ['@xyflow/react'],
           motion: ['framer-motion'],
-          query: ['@tanstack/react-query'],
+          three: ['three', '@react-three/fiber', '@react-three/drei'],
         },
       },
     },
   },
   optimizeDeps: {
-    include: ['react', 'react-dom', 'react-router-dom', '@xyflow/react', 'recharts'],
+    include: ['react', 'react-dom', '@xyflow/react', 'recharts', 'three', '@react-three/fiber', '@react-three/drei'],
   },
 })

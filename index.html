@@ -9,13 +9,49 @@
     <title>POST | Portal de Soporte Técnico</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Rajdhani:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;600;700&family=Share+Tech+Mono&family=Source+Code+Pro:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
     <script>
-      // Inline theme init to prevent FOUC
+      // Inline theme init + dynamic font loading per theme (non-blocking)
+      // Keeps first paint fast; only needed fonts downloaded.
       (function () {
+        var FONT_FAMILIES = {
+          themes: {
+            'midnight-noc': ['Inter:wght@400;500;600;700;800', 'JetBrains+Mono:wght@400;500;600;700'],
+            'cyberpunk-overdrive': ['Rajdhani:wght@400;500;600;700', 'Orbitron:wght@500;600;700;800', 'Share+Tech+Mono'],
+            'industrial-amber': ['Chakra+Petch:wght@400;500;600;700', 'IBM+Plex+Mono:wght@400;500;600;700'],
+            'clean-swiss-light': ['Plus+Jakarta+Sans:wght@400;500;600;700;800', 'Fira+Code:wght@400;500;600;700'],
+            'paper-brutalist': ['Space+Grotesk:wght@400;500;600;700', 'Space+Mono:wght@400;700'],
+            'matrix-terminal': ['JetBrains+Mono:wght@400;500;600;700'],
+            'solar-flare': ['Outfit:wght@400;500;600;700;800', 'Source+Code+Pro:wght@400;500;600;700'],
+            'nordic-frost': ['DM+Sans:wght@400;500;600;700', 'Roboto+Mono:wght@400;500;600;700']
+          },
+          overrides: {
+            inter: ['Inter:wght@400;500;600;700;800'],
+            'jetbrains-mono': ['JetBrains+Mono:wght@400;500;600;700'],
+            'space-grotesk': ['Space+Grotesk:wght@400;500;600;700'],
+            'ibm-plex-sans': ['IBM+Plex+Sans:wght@400;500;600;700']
+          }
+        };
+        var loadedFonts = {};
+        function injectFontLink(families) {
+          if (!families || !families.length) return;
+          var href = 'https://fonts.googleapis.com/css2?' + families.join('&') + '&display=swap';
+          if (loadedFonts[href]) return;
+          loadedFonts[href] = true;
+          var link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = href;
+          link.setAttribute('data-post-fonts', '');
+          document.head.appendChild(link);
+        }
+        window.__POST_FONTS__ = {
+          ensure: function (theme, override) {
+            injectFontLink(FONT_FAMILIES.themes[theme]);
+            if (override && FONT_FAMILIES.overrides[override]) {
+              injectFontLink(FONT_FAMILIES.overrides[override]);
+            }
+          }
+        };
+        // Theme init
         try {
           var valid = [
             'midnight-noc',
@@ -44,6 +80,8 @@
           if (fontOverride && fontOverride !== 'default') {
             root.setAttribute('data-font-override', fontOverride);
           }
+          // Load fonts for initial theme
+          window.__POST_FONTS__.ensure(theme, fontOverride);
         } catch (e) {}
       })();
     </script>

@@ -772,6 +772,32 @@ body {
   transition: background-color 0.25s ease, color 0.2s ease;
 }
 
+/* Respect prefers-reduced-motion: disable non-essential animations/transitions */
+@media (prefers-reduced-motion: reduce) {
+  body,
+  .theme-card-interactive,
+  .theme-btn,
+  .theme-topbar,
+  .theme-breadcrumbs,
+  .glass-panel,
+  .theme-card,
+  .theme-card-elevated,
+  .theme-app-shell,
+  .topo-world,
+  .topo-node,
+  .topo-node-glow,
+  .topo-node-shadow,
+  .pulse-badge-crit,
+  [data-theme="matrix-terminal"] body::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .topo-world,
+  .topo-node {
+    will-change: auto;
+  }
+}
+
 html[data-theme="cyberpunk-overdrive"] body {
   background-size: 36px 36px, 36px 36px, auto, auto;
 }
@@ -816,18 +842,20 @@ html[data-theme="paper-brutalist"] .theme-app-shell {
   background-size: 18px 18px;
 }
 
+/* Reducir blur globalmente: solo topbar/navbar mantiene blur ligero para glassmorphism;
+   cards/panels usan none para evitar re-rasterización del compositor en cada frame */
 .theme-topbar {
   background-color: var(--bg-topbar);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   border-bottom: var(--border-width) var(--border-style) var(--border-color);
   color: var(--text-primary);
 }
 
 .theme-footer {
   background-color: var(--bg-topbar);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-top: var(--border-width) var(--border-style) var(--border-color);
   color: var(--text-primary);
 }
@@ -841,8 +869,8 @@ html[data-theme="paper-brutalist"] .theme-app-shell {
 .glass-panel,
 .theme-card {
   background-color: var(--bg-surface);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-width: var(--border-width);
   border-style: var(--border-style);
   border-color: var(--border-color);
@@ -854,8 +882,8 @@ html[data-theme="paper-brutalist"] .theme-app-shell {
 .glass-panel-elevated,
 .theme-card-elevated {
   background-color: var(--bg-surface-elevated);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-width: var(--border-width);
   border-style: var(--border-style);
   border-color: var(--border-color);
@@ -866,8 +894,8 @@ html[data-theme="paper-brutalist"] .theme-app-shell {
 
 .theme-card-interactive {
   background-color: var(--bg-surface);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-width: var(--border-width);
   border-style: var(--border-style);
   border-color: var(--border-color);
@@ -1059,6 +1087,7 @@ html[data-theme="paper-brutalist"] .theme-app-shell {
   background: linear-gradient(180deg, var(--topo-scene-top) 0%, var(--topo-scene-bottom) 100%);
   touch-action: none;
   isolation: isolate;
+  contain: layout style paint;
 }
 
 .topo-scene::before {
@@ -1105,7 +1134,7 @@ html[data-theme="paper-brutalist"] .theme-app-shell {
   position: absolute;
   width: max-content;
   transform: translate(-50%, -100%);
-  will-change: transform;
+  /* will-change removed: nodes only transform on drag, not continuously */
 }
 
 .topo-node img {
