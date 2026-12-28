@@ -154,3 +154,76 @@ export function evaluateNodeHealth(
     failingItems,
   };
 }
+
+export function isRackNode(node: Pick<TopologyNode, 'kind' | 'type'>): boolean {
+  return node.kind === 'rack' || node.type === 'rack';
+}
+
+function statusToTone(status: TopologyNode['status']): NodeHealthTone {
+  if (status === 'critical') return 'crit';
+  if (status === 'warning' || status === 'degraded' || status === 'high' || status === 'medium') {
+    return 'warn';
+  }
+  if (status === 'normal') return 'ok';
+  return 'neutral';
+}
+
+/**
+ * Salud agregada para un nodo rack multinodo.
+ * Toma el peor estado entre sus hosts contenidos (crit > warn > ok > neutral).
+ * Si algún hijo tiene ítems monitoreados, prioriza su evaluación viva; si no,
+ * respeta su status operativo reportado por Zabbix.
+ */
+export function evaluateRackHealth(
+  children: TopologyNode[],
+  liveItemsMap: Record<string, LiveZabbixItemValue>
+): NodeHealth {
+  if (children.length === 0) return NEUTRAL;
+
+  const priority: Record<NodeHealthTone, number> = {
+    neutral: 0,
+    ok: 1,
+    warn: 2,
+    crit: 3,
+  };
+
+  let worstTone: NodeHealthTone = 'neutral';
+  let hasItems = false;
+  let anyPending = false;
+  let pingFailed = false;
+  let pingOk = false;
+  const failingItems: string[] = [];
+
+  for (const child of children) {
+    const childHealth = evaluateNodeHealth(child, liveItemsMap);
+    let tone = childHealth.tone;
+    if (childHealth.hasItems) {
+      hasItems = true;
+      if (childHealth.pending) anyPending = true;
+      if (childHealth.pingState === 'fail') pingFailed = true;
+      if (childHealth.pingState === 'ok') pingOk = true;
+      for (const f of childHealth.failingItems) {
+        failingItems.push(`${child.label}: ${f}`);
+      }
+    } else {
+      tone = statusToTone(child.status);
+    }
+
+    const statusTone = statusToTone(child.status);
+    if (priority[statusTone] > priority[tone]) {
+      tone = statusTone;
+    }
+
+    if (priority[tone] > priority[worstTone]) {
+      worstTone = tone;
+    }
+  }
+
+  return {
+    tone: worstTone,
+    hasItems,
+    pending: anyPending && worstTone === 'neutral',
+    pingState: pingFailed ? 'fail' : pingOk ? 'ok' : 'none',
+    failingItems,
+  };
+}

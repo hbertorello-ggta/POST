@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { Device, DeviceTelemetry, DeviceType } from '../../types/monitoring';
-import { Search, ChevronDown, ChevronUp, Filter, BarChart3 } from 'lucide-react';
+import { Device } from '../../types/monitoring';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 interface MetricSelectorProps {

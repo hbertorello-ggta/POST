@@ -25,20 +25,15 @@ import { loadMonitoringConfig } from '../../lib/monitoringConfig';
 import {
   X,
   Maximize2,
-  Clock,
   Activity,
   HardDrive,
-  Cpu,
   Zap,
   Network,
   Video,
-  Shield,
-  Layers,
   AlertTriangle,
   CheckCircle2,
   XCircle,
   Sparkles,
-  Calendar,
   Share2,
 } from 'lucide-react';
 import {
@@ -209,14 +204,13 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
   }, [selectedModalItems, classifiedModalItems]);
 
   // B-04: métricas del selector agrupadas por bloque y filtradas por buscador
-  const BLOCK_LABELS: Record<string, string> = {
-    custom: 'Custom / Específico',
-    core: 'Métricas principales',
-    services: 'Servicios y aplicaciones',
-    technical: 'Métricas técnicas',
-  };
-
   const groupedMetricItems = useMemo(() => {
+    const blockLabels: Record<string, string> = {
+      custom: 'Custom / Específico',
+      core: 'Métricas principales',
+      services: 'Servicios y aplicaciones',
+      technical: 'Métricas técnicas',
+    };
     const byId = new Map(classifiedModalItems.map((c) => [c.item.itemid, c.classification.block]));
     const needle = metricSearch.trim().toLowerCase();
     const filtered = numericItems.filter(
@@ -235,7 +229,7 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
     const order: string[] = ['custom', 'core', 'services', 'technical'];
     return order
       .filter((b) => groups.has(b))
-      .map((b) => ({ block: b, label: BLOCK_LABELS[b], items: groups.get(b)! }));
+      .map((b) => ({ block: b, label: blockLabels[b], items: groups.get(b)! }));
   }, [numericItems, classifiedModalItems, metricSearch]);
   const chartData = historyData?.points ?? [];
 

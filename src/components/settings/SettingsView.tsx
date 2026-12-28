@@ -221,11 +221,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const canConfigureScope = can('monitoring.scope.configure');
 
   const visibleOtherModules = useMemo(
-    () => OTHER_MODULES.filter((tab) => (tab.id === 'users' ? can('users.view') : true)),
+    () =>
+      OTHER_MODULES.filter((tab) => {
+        if (tab.id === 'users') return can('users.view');
+        if (tab.id === 'integrations') return can('settings.integrations.view');
+        return true;
+      }),
     [can]
   );
 
-  const [activeTab, setActiveTab] = useState<SettingsTabId>('monitoring');
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() => {
+    if (canConfigureScope) return 'monitoring';
+    if (can('users.view')) return 'users';
+    if (can('settings.integrations.view')) return 'integrations';
+    return 'monitoring';
+  });
   const [monitoringSubStep, setMonitoringSubStep] = useState<ScopeSubStep>('sites');
   const [selectedHostCategory, setSelectedHostCategory] = useState<HostCategoryId | 'all'>('all');
   const [selectedItemHostId, setSelectedItemHostId] = useState<string | null>(null);

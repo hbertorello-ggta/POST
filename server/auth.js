@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { PERMISSION_CODES } from './permissions.js';
 
 export const SESSION_COOKIE = 'post_session';
@@ -33,8 +33,16 @@ export function serializeCookie(name, value, options = {}) {
   return parts.join('; ');
 }
 
-export function clearCookie(name) {
-  return name + '=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax';
+export function clearCookie(name, options = {}) {
+  const parts = [name + '=; Max-Age=0', 'Path=' + (options.path ?? '/'), 'HttpOnly'];
+  if (options.secure) parts.push('Secure');
+  parts.push('SameSite=' + (options.sameSite ?? 'Lax'));
+  return parts.join('; ');
+}
+
+export async function pruneExpiredSessions(pool) {
+  const res = await pool.query('DELETE FROM sessions WHERE expires_at <= now()');
+  return res.rowCount ?? 0;
 }
 
 export function cookieOptions(config) {
@@ -264,13 +272,20 @@ function originHostname(value) {
   }
 }
 
+function isSafeEqual(a, b) {
+  const bufA = Buffer.from(String(a ?? ''), 'utf8');
+  const bufB = Buffer.from(String(b ?? ''), 'utf8');
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
 /**
  * Normaliza el header Origin contra el Host para bloquear CSRF de origen cruzado.
  *
  * Se compara el hostname (sin puerto) porque el frontend y la API pueden correr
  * en puertos distintos y porque un proxy (Vite en desarrollo, nginx en
  * produccion) puede reescribir Host. Un origen de otro dominio sigue bloqueado.
- * Si hay proxy de por medio, este debe conservar Host o enviar X-Forwarded-Host.
+ * Solo confia en X-Forwarded-Host cuando la peticion paso por un proxy de confianza.
  */
 export function isSameOrigin(req) {
   const origin = req.headers.origin;
@@ -281,9 +296,12 @@ export function isSameOrigin(req) {
   } catch {
     return false;
   }
-  const candidates = [req.headers.host, ...String(req.headers['x-forwarded-host'] ?? '').split(',')]
-    .map(originHostname)
-    .filter(Boolean);
+  const proxied = Array.isArray(req.ips) && req.ips.length > 1;
+  const rawCandidates = [req.headers.host];
+  if (proxied && req.headers['x-forwarded-host']) {
+    rawCandidates.push(...String(req.headers['x-forwarded-host']).split(','));
+  }
+  const candidates = rawCandidates.map(originHostname).filter(Boolean);
   return candidates.includes(parsed.hostname.toLowerCase());
 }
 
@@ -307,7 +325,7 @@ export function registerAuthHook(app, { pool, config }) {
     if (mutating && !isSameOrigin(req)) {
       return reply.code(403).send({ error: 'Origen de la peticion no permitido' });
     }
-    if (mutating && req.auth && String(req.headers[CSRF_HEADER] ?? '') !== req.auth.session.csrfToken) {
+    if (mutating && req.auth && !isSafeEqual(req.headers[CSRF_HEADER], req.auth.session.csrfToken)) {
       return reply.code(403).send({ error: 'Token CSRF invalido o ausente' });
     }
 

@@ -12,11 +12,6 @@ import { fetchHostHistory, HostHistoryResponse } from '../../lib/zabbixApi';
 import {
   X,
   Minimize2,
-  Maximize2,
-  Move,
-  Activity,
-  Layers,
-  Zap,
 } from 'lucide-react';
 import {
   ResponsiveContainer,

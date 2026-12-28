@@ -19,8 +19,13 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
+  FolderOpen,
+  Layers,
   Link as LinkIcon,
+  ListTree,
   Maximize2,
   Monitor,
   Network,
@@ -63,7 +68,12 @@ import {
   saveSiteTopologyRemote,
 } from '../../lib/zabbixApi';
 import { buildSyntheticItemsForDevice } from '../../lib/itemClassification';
-import { evaluateNodeHealth, NodeHealthTone } from '../../lib/topologyNodeHealth';
+import {
+  evaluateNodeHealth,
+  evaluateRackHealth,
+  isRackNode,
+  NodeHealthTone,
+} from '../../lib/topologyNodeHealth';
 import { resolveNodeSprite, TOPOLOGY_SPRITE_GROUPS } from '../../lib/topologyAssets';
 import { StatusBadge } from '../common/StatusBadge';
 import { DeviceIcon } from '../common/DeviceIcon';
@@ -113,14 +123,17 @@ const POLL_MS: Record<PollIntervalOption, number | null> = {
 };
 
 interface LogicalNodePreset {
+  kind?: TopologyNode['kind'];
   type: DeviceType;
   role: TopologyNode['role'];
   label: string;
   sublabel: string;
   ip: string;
+  spriteKey?: string;
 }
 
 const LOGICAL_NODE_PRESETS: LogicalNodePreset[] = [
+  { kind: 'rack', type: 'rack', role: 'distribution', label: 'Rack (Multinodo)', sublabel: 'Contenedor de hosts', ip: 'Rack', spriteKey: 'rack-network-cabinet' },
   { type: 'cloud', role: 'border', label: 'Internet / WAN', sublabel: 'Salida Externa', ip: 'WAN' },
   { type: 'firewall', role: 'firewall', label: 'Firewall', sublabel: 'Perimetral', ip: '192.168.1.254' },
   { type: 'router', role: 'router', label: 'Router / ISP', sublabel: 'Enlace ISP', ip: '192.168.1.253' },
@@ -141,6 +154,8 @@ interface LabelPillItem {
   isSelected: boolean;
   isTarget: boolean;
   showSublabel: boolean;
+  isRack?: boolean;
+  rackCount?: number;
 }
 
 /**
@@ -156,6 +171,7 @@ const TopologyLabelLayer = React.memo(function TopologyLabelLayer({
   onHoverNode,
   onHoverNodeEnd,
   onSelectNode,
+  onOpenRack,
   onConnectStart,
 }: {
   items: LabelPillItem[];
@@ -165,6 +181,7 @@ const TopologyLabelLayer = React.memo(function TopologyLabelLayer({
   onHoverNode: (id: string) => void;
   onHoverNodeEnd: (id: string) => void;
   onSelectNode: (id: string) => void;
+  onOpenRack: (id: string) => void;
   onConnectStart: (id: string, event: React.PointerEvent<HTMLButtonElement>) => void;
 }) {
   return (
@@ -179,39 +196,68 @@ const TopologyLabelLayer = React.memo(function TopologyLabelLayer({
           style={{ left: 0, top: 0, opacity: 0 }}
           className="absolute will-change-transform flex flex-col items-center gap-1"
         >
-          <button
-            type="button"
-            onMouseEnter={() => onHoverNode(item.id)}
-            onMouseLeave={() => onHoverNodeEnd(item.id)}
-            onClick={() => onSelectNode(item.id)}
-            className={`px-2.5 py-1 theme-card text-[11px] font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
-              item.isTarget
-                ? 'theme-btn-accent scale-110 ring-2 ring-[var(--accent-primary)]'
-                : item.isSelected
-                ? 'theme-card-elevated theme-text-primary ring-1 ring-[var(--accent-primary)]'
-                : 'theme-text-primary hover:border-[var(--accent-primary)]'
-            }`}
-          >
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                item.tone === 'crit'
-                  ? 'bg-[var(--status-crit-text)] shadow-[0_0_8px_var(--status-crit-border)]'
-                  : item.tone === 'warn'
-                  ? 'bg-[var(--status-warn-text)] shadow-[0_0_8px_var(--status-warn-border)]'
-                  : item.tone === 'ok'
-                  ? 'bg-[var(--status-ok-text)] shadow-[0_0_8px_var(--status-ok-border)]'
-                  : 'bg-[var(--status-unknown-text)]'
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onMouseEnter={() => onHoverNode(item.id)}
+              onMouseLeave={() => onHoverNodeEnd(item.id)}
+              onClick={() => onSelectNode(item.id)}
+              onDoubleClick={(e) => {
+                if (item.isRack) {
+                  e.stopPropagation();
+                  onOpenRack(item.id);
+                }
+              }}
+              className={`px-2.5 py-1 theme-card text-[11px] font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                item.isTarget
+                  ? 'theme-btn-accent scale-110 ring-2 ring-[var(--accent-primary)]'
+                  : item.isSelected
+                  ? 'theme-card-elevated theme-text-primary ring-1 ring-[var(--accent-primary)]'
+                  : 'theme-text-primary hover:border-[var(--accent-primary)]'
               }`}
-            />
-            <span className="flex flex-col items-start min-w-0 leading-tight">
-              <span className="max-w-[132px] truncate">{item.text}</span>
-              {item.showSublabel && (
-                <span className="max-w-[132px] truncate text-[9px] font-normal theme-text-muted">
-                  {item.sublabel}
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  item.tone === 'crit'
+                    ? 'bg-[var(--status-crit-text)] shadow-[0_0_8px_var(--status-crit-border)]'
+                    : item.tone === 'warn'
+                    ? 'bg-[var(--status-warn-text)] shadow-[0_0_8px_var(--status-warn-border)]'
+                    : item.tone === 'ok'
+                    ? 'bg-[var(--status-ok-text)] shadow-[0_0_8px_var(--status-ok-border)]'
+                    : 'bg-[var(--status-unknown-text)]'
+                }`}
+              />
+              <span className="flex flex-col items-start min-w-0 leading-tight">
+                <span className="max-w-[132px] truncate flex items-center gap-1">
+                  <span className="truncate">{item.text}</span>
+                  {item.isRack && (
+                    <span className="px-1 py-0.2 rounded bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[9px] font-mono theme-text-accent shrink-0">
+                      {item.rackCount ?? 0}
+                    </span>
+                  )}
                 </span>
-              )}
-            </span>
-          </button>
+                {item.showSublabel && (
+                  <span className="max-w-[132px] truncate text-[9px] font-normal theme-text-muted">
+                    {item.sublabel}
+                  </span>
+                )}
+              </span>
+            </button>
+
+            {item.isRack && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenRack(item.id);
+                }}
+                title="Entrar al rack (ver mini topología)"
+                className="w-6 h-6 rounded-[var(--radius-button)] theme-card flex items-center justify-center theme-text-accent hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] transition-all shadow-sm"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
 
           {isConfigMode && (
             <button
@@ -372,7 +418,11 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
   const [customLabel, setCustomLabel] = useState('');
   const [customIp, setCustomIp] = useState('');
 
-  // Selección y hover
+  // Selección, hover y drill-down de racks multinodo
+  const [activeRackId, setActiveRackId] = useState<string | null>(null);
+  const [showTreePanel, setShowTreePanel] = useState(false);
+  const [expandedRackIds, setExpandedRackIds] = useState<Record<string, boolean>>({});
+  const [rackAssignChoice, setRackAssignChoice] = useState('');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
@@ -433,6 +483,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
       : buildInitialSiteTopology(site.id, allSiteDevices);
     setNodes(mergeLiveDeviceStatusIntoNodes(initial.nodes, allSiteDevices));
     setLinks(initial.links);
+    setActiveRackId(null);
     setSelectedNodeId(null);
     setSelectedLinkId(null);
     setIsConfigMode(false);
@@ -582,6 +633,85 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     return () => window.clearInterval(t);
   }, [refreshTrackedItems, pollInterval, trackedItemKey]);
 
+  // Agrupación por rack y vista activa (plano general vs. mini topología del rack)
+  const rackChildrenMap = useMemo(() => {
+    const map = new Map<string, TopologyNode[]>();
+    for (const node of nodes) {
+      if (!node.parentRackId) continue;
+      const list = map.get(node.parentRackId) ?? [];
+      list.push(node);
+      map.set(node.parentRackId, list);
+    }
+    return map;
+  }, [nodes]);
+
+  const rackNodes = useMemo(() => nodes.filter((n) => isRackNode(n)), [nodes]);
+
+  const activeRack = useMemo(
+    () => (activeRackId ? nodes.find((n) => n.id === activeRackId && isRackNode(n)) ?? null : null),
+    [nodes, activeRackId]
+  );
+
+  useEffect(() => {
+    if (activeRackId && !activeRack) {
+      setActiveRackId(null);
+    }
+  }, [activeRackId, activeRack]);
+
+  const visibleNodes = useMemo(() => {
+    if (activeRack) {
+      return rackChildrenMap.get(activeRack.id) ?? [];
+    }
+    return nodes.filter((n) => !n.parentRackId);
+  }, [activeRack, nodes, rackChildrenMap]);
+
+  const visibleLinks = useMemo(() => {
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    if (activeRack) {
+      const memberIds = new Set((rackChildrenMap.get(activeRack.id) ?? []).map((n) => n.id));
+      return links.filter((l) => memberIds.has(l.sourceNodeId) && memberIds.has(l.targetNodeId));
+    }
+    const seenPairs = new Set<string>();
+    const projected: TopologyLink[] = [];
+    for (const link of links) {
+      const srcNode = nodeById.get(link.sourceNodeId);
+      const tgtNode = nodeById.get(link.targetNodeId);
+      if (!srcNode || !tgtNode) continue;
+      const srcId = srcNode.parentRackId ?? srcNode.id;
+      const tgtId = tgtNode.parentRackId ?? tgtNode.id;
+      if (srcId === tgtId) continue; // enlace interno de un rack: solo se ve al entrar al rack
+      const pairKey = srcId < tgtId ? `${srcId}::${tgtId}` : `${tgtId}::${srcId}`;
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+      if (srcId !== link.sourceNodeId || tgtId !== link.targetNodeId) {
+        projected.push({ ...link, sourceNodeId: srcId, targetNodeId: tgtId });
+      } else {
+        projected.push(link);
+      }
+    }
+    return projected;
+  }, [activeRack, links, nodes, rackChildrenMap]);
+
+  const openRack = useCallback((rackId: string) => {
+    setActiveRackId(rackId);
+    setSelectedNodeId(null);
+    setSelectedLinkId(null);
+    setHoveredNodeId(null);
+    setHoveredLinkId(null);
+    setShowNodeItemPicker(false);
+    window.requestAnimationFrame(() => sceneRef.current?.resetCamera());
+  }, []);
+
+  const exitRack = useCallback(() => {
+    setActiveRackId(null);
+    setSelectedNodeId(null);
+    setSelectedLinkId(null);
+    setHoveredNodeId(null);
+    setHoveredLinkId(null);
+    setShowNodeItemPicker(false);
+    window.requestAnimationFrame(() => sceneRef.current?.resetCamera());
+  }, []);
+
   // Evaluación en vivo de cada conexión (activo >0, estático 0, error rojo)
   const linkEvalMap = useMemo(() => {
     const nodeMap = new Map(nodes.map((n) => [n.id, n]));
@@ -594,15 +724,20 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     return map;
   }, [links, nodes, liveItemsMap]);
 
-  // Glow por nodo según los ítems que el usuario eligió para ese nodo.
+  // Glow por nodo según los ítems que el usuario eligió para ese nodo (y agregado para racks).
   // Rojo: falla el ping. Ámbar: falla otro ítem. Verde: todo OK. Gris: sin ítems / sin lectura.
   const nodeHealthMap = useMemo(() => {
     const map: Record<string, ReturnType<typeof evaluateNodeHealth>> = {};
     for (const node of nodes) {
-      map[node.id] = evaluateNodeHealth(node, liveItemsMap);
+      if (!isRackNode(node)) {
+        map[node.id] = evaluateNodeHealth(node, liveItemsMap);
+      }
+    }
+    for (const rack of rackNodes) {
+      map[rack.id] = evaluateRackHealth(rackChildrenMap.get(rack.id) ?? [], liveItemsMap);
     }
     return map;
-  }, [nodes, liveItemsMap]);
+  }, [nodes, rackNodes, rackChildrenMap, liveItemsMap]);
 
   // Metadatos de etiqueta: alias corto, prioridad y detalle según zoom.
   // La prioridad decide qué etiqueta sobrevive cuando dos se superponen.
@@ -612,10 +747,11 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
       { text: string; sublabel: string; priority: number; detailed: boolean }
     >();
     const detailed = labelMode === 'detailed';
-    for (const node of nodes) {
+    for (const node of visibleNodes) {
       const health = nodeHealthMap[node.id]?.tone;
       let priority = 100;
       if (
+        isRackNode(node) ||
         node.role === 'core' ||
         node.role === 'border' ||
         node.role === 'firewall' ||
@@ -630,13 +766,15 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
       if (selectedNodeId === node.id) priority = 1000;
       map.set(node.id, {
         text: deriveShortLabel(node),
-        sublabel: node.sublabel || node.ip,
+        sublabel: isRackNode(node)
+          ? `${(rackChildrenMap.get(node.id) ?? []).length} equipos`
+          : node.sublabel || node.ip,
         priority,
         detailed,
       });
     }
     return map;
-  }, [nodes, nodeHealthMap, labelMode, hoveredNodeId, selectedNodeId, connectTargetId]);
+  }, [visibleNodes, rackChildrenMap, nodeHealthMap, labelMode, hoveredNodeId, selectedNodeId, connectTargetId]);
 
   // Etiqueta del nodo mientras se arrastra: se posiciona por DOM a partir de la
   // última proyección conocida + delta de mundo * zoom. Sin re-render.
@@ -670,20 +808,22 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
   // contenido visual de la etiqueta.
   const labelItemsKey = useMemo(
     () =>
-      nodes
+      visibleNodes
         .map((n) => {
           const meta = labelMetaMap.get(n.id);
+          const rackCount = isRackNode(n) ? (rackChildrenMap.get(n.id) ?? []).length : 0;
           return `${n.id}|${nodeHealthMap[n.id]?.tone ?? 'neutral'}|${meta?.text ?? ''}|${
             meta?.sublabel ?? ''
-          }|${selectedNodeId === n.id ? 1 : 0}|${connectTargetId === n.id ? 1 : 0}`;
+          }|${selectedNodeId === n.id ? 1 : 0}|${connectTargetId === n.id ? 1 : 0}|${rackCount}`;
         })
         .join(';'),
-    [nodes, labelMetaMap, nodeHealthMap, selectedNodeId, connectTargetId]
+    [visibleNodes, rackChildrenMap, labelMetaMap, nodeHealthMap, selectedNodeId, connectTargetId]
   );
   const labelItems = useMemo<LabelPillItem[]>(
     () =>
-      nodes.map((n) => {
+      visibleNodes.map((n) => {
         const meta = labelMetaMap.get(n.id);
+        const rack = isRackNode(n);
         return {
           id: n.id,
           text: meta?.text ?? deriveShortLabel(n),
@@ -692,6 +832,8 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
           isSelected: selectedNodeId === n.id,
           isTarget: connectTargetId === n.id,
           showSublabel: labelMode === 'detailed' && Boolean(meta?.sublabel),
+          isRack: rack,
+          rackCount: rack ? (rackChildrenMap.get(n.id) ?? []).length : undefined,
         };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1063,17 +1205,22 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
 
   const handleAddDeviceNode = useCallback((device: Device) => {
     if (nodesRef.current.some((n) => n.deviceId === device.id)) return;
+    const siblingCount = activeRackId
+      ? nodesRef.current.filter((n) => n.parentRackId === activeRackId).length
+      : 0;
     const newNode: TopologyNode = {
       id: `node-${device.id}`,
       deviceId: device.id,
       siteId: site.id,
+      kind: 'host',
+      parentRackId: activeRackId ?? undefined,
       label: customLabel.trim() || device.name,
       sublabel: device.model || device.type.toUpperCase(),
       modelName: device.model,
       type: device.type,
       role: inferRoleFromDevice(device),
-      x: Math.round(300 + Math.random() * 360),
-      y: Math.round(200 + Math.random() * 240),
+      x: activeRackId ? 240 + (siblingCount % 3) * 220 : Math.round(300 + Math.random() * 360),
+      y: activeRackId ? 140 + Math.floor(siblingCount / 3) * 180 : Math.round(200 + Math.random() * 240),
       status: device.status,
       ip: device.ip || 'Sin IP',
       portsTotal: device.telemetry.portsTotal ?? device.telemetry.totalPorts,
@@ -1085,20 +1232,35 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     setSelectedNodeId(newNode.id);
     setCustomLabel('');
     setCustomIp('');
-    showToast(`Equipo ${device.name} agregado al plano.`);
-  }, [customLabel, persistTopology, showToast, site.id]);
+    showToast(
+      activeRackId
+        ? `Equipo ${device.name} agregado dentro del rack.`
+        : `Equipo ${device.name} agregado al plano.`
+    );
+  }, [activeRackId, customLabel, persistTopology, showToast, site.id]);
 
   const handleAddPresetNode = (preset: LogicalNodePreset) => {
+    if (preset.kind === 'rack' && activeRackId) {
+      showToast('No podés agregar un rack dentro de otro rack. Volvé al plano general.');
+      return;
+    }
+    const siblingCount = activeRackId
+      ? nodes.filter((n) => n.parentRackId === activeRackId).length
+      : 0;
+    const isRack = preset.kind === 'rack' || preset.type === 'rack';
     const newNode: TopologyNode = {
-      id: `node-logical-${Date.now()}`,
+      id: isRack ? `node-rack-${Date.now()}` : `node-logical-${Date.now()}`,
       siteId: site.id,
+      kind: preset.kind ?? 'logical',
+      parentRackId: !isRack && activeRackId ? activeRackId : undefined,
       label: customLabel.trim() || preset.label,
       sublabel: preset.sublabel,
       modelName: preset.sublabel,
       type: preset.type,
       role: preset.role,
-      x: Math.round(300 + Math.random() * 360),
-      y: Math.round(200 + Math.random() * 240),
+      spriteKey: preset.spriteKey,
+      x: activeRackId ? 240 + (siblingCount % 3) * 220 : Math.round(300 + Math.random() * 360),
+      y: activeRackId ? 140 + Math.floor(siblingCount / 3) * 180 : Math.round(200 + Math.random() * 240),
       status: 'normal',
       ip: customIp.trim() || preset.ip,
     };
@@ -1108,7 +1270,13 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     setSelectedNodeId(newNode.id);
     setCustomLabel('');
     setCustomIp('');
-    showToast(`Nodo lógico ${newNode.label} agregado.`);
+    showToast(
+      isRack
+        ? `Rack "${newNode.label}" creado. Doble clic o "Entrar al rack" para agregar sus equipos.`
+        : activeRackId
+        ? `Nodo ${newNode.label} agregado dentro del rack.`
+        : `Nodo lógico ${newNode.label} agregado.`
+    );
   };
 
   const handleUpdateNodeHoverItems = (nodeId: string, hoverItems: TopologyHoverItemBinding[]) => {
@@ -1125,16 +1293,47 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     });
   };
 
+  const handleAssignNodeToRack = (nodeId: string, rackId: string | undefined) => {
+    const existingChildren = rackId
+      ? nodes.filter((n) => n.parentRackId === rackId && n.id !== nodeId)
+      : [];
+    const idx = existingChildren.length;
+    const nextNodes = nodes.map((n) => {
+      if (n.id !== nodeId) return n;
+      if (rackId && !n.parentRackId) {
+        return {
+          ...n,
+          parentRackId: rackId,
+          x: 240 + (idx % 3) * 220,
+          y: 140 + Math.floor(idx / 3) * 180,
+        };
+      }
+      return { ...n, parentRackId: rackId };
+    });
+    setNodes(nextNodes);
+    persistTopology(nextNodes, links, true);
+    showToast(rackId ? 'Equipo movido dentro del rack.' : 'Equipo devuelto al plano general.');
+  };
+
   const handleDeleteNode = (nodeId: string) => {
-    const nextNodes = nodes.filter((n) => n.id !== nodeId);
+    const target = nodes.find((n) => n.id === nodeId);
+    const wasRack = target ? isRackNode(target) : false;
+    const nextNodes = nodes
+      .filter((n) => n.id !== nodeId)
+      .map((n) => (wasRack && n.parentRackId === nodeId ? { ...n, parentRackId: undefined } : n));
     const nextLinks = links.filter(
       (l) => l.sourceNodeId !== nodeId && l.targetNodeId !== nodeId
     );
     setNodes(nextNodes);
     setLinks(nextLinks);
+    if (activeRackId === nodeId) setActiveRackId(null);
     persistTopology(nextNodes, nextLinks, true);
     setSelectedNodeId(null);
-    showToast('Nodo eliminado.');
+    showToast(
+      wasRack
+        ? 'Rack eliminado; sus equipos volvieron al plano general.'
+        : 'Nodo eliminado.'
+    );
   };
 
   const handleDeleteLink = (linkId: string) => {
@@ -1152,8 +1351,8 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
 
   const handleConfirmOrder = () => {
     setIsOrderingOpen(false);
-    // FASE 2: layout Top-Down con cero superposición (anchos de subárbol).
-    const positionMap = computeTopDownLayout(nodes, links);
+    // FASE 2: layout Top-Down con cero superposición solo sobre la vista activa (plano general o rack).
+    const positionMap = computeTopDownLayout(visibleNodes, visibleLinks);
     const nextNodes = nodes.map((n) => {
       const pos = positionMap[n.id];
       return pos ? { ...n, x: pos.x, y: pos.y } : n;
@@ -1161,7 +1360,11 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     setNodes(nextNodes);
     persistTopology(nextNodes, links, true);
     sceneRef.current?.resetCamera();
-    showToast('Topología reorganizada jerárquicamente.');
+    showToast(
+      activeRack
+        ? `Mini topología de ${activeRack.label} reorganizada.`
+        : 'Topología reorganizada jerárquicamente.'
+    );
   };
 
   const handleCancelOrder = () => setIsOrderingOpen(false);
@@ -1220,6 +1423,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     const merged = mergeLiveDeviceStatusIntoNodes(fresh.nodes, allSiteDevices);
     setNodes(merged);
     setLinks(fresh.links);
+    setActiveRackId(null);
     setSelectedNodeId(null);
     setSelectedLinkId(null);
     configSnapshotRef.current = JSON.parse(JSON.stringify({ nodes: merged, links: fresh.links }));
@@ -1250,9 +1454,9 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
     [links, hoveredLinkId]
   );
 
-  // Métricas del tooltip de nodo (ítems configurados por el usuario)
+  // Métricas del tooltip de nodo (ítems configurados por el usuario o resumen multinodo si es Rack)
   const hoveredNodeMetrics = useMemo(() => {
-    if (!hoveredNode) return [];
+    if (!hoveredNode || isRackNode(hoveredNode)) return [];
     const items = hoveredNode.hoverItems ?? [];
     return items.map((hi) => {
       const live = liveItemsMap[hi.itemid];
@@ -1267,6 +1471,37 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
       };
     });
   }, [hoveredNode, liveItemsMap]);
+
+  const hoveredRackSummary = useMemo(() => {
+    if (!hoveredNode || !isRackNode(hoveredNode)) return null;
+    const children = rackChildrenMap.get(hoveredNode.id) ?? [];
+    const childIds = new Set(children.map((c) => c.id));
+    const internalLinksCount = links.filter(
+      (l) => childIds.has(l.sourceNodeId) && childIds.has(l.targetNodeId)
+    ).length;
+    const rows = children.map((child) => {
+      const tone = nodeHealthMap[child.id]?.tone ?? 'neutral';
+      const firstItem = child.hoverItems?.[0];
+      const live = firstItem ? liveItemsMap[firstItem.itemid] : undefined;
+      const fmt = firstItem && live
+        ? formatZabbixReadingValue(live.value, live.units || firstItem.units || '')
+        : null;
+      return {
+        id: child.id,
+        label: deriveShortLabel(child),
+        tone,
+        summaryValue: fmt ? fmt.formatted : child.ip,
+        isError: fmt
+          ? fmt.isError || (live ? (live.state === 1 || (live.error ?? '') !== '') : false)
+          : tone === 'crit',
+      };
+    });
+    return {
+      childrenCount: children.length,
+      internalLinksCount,
+      rows,
+    };
+  }, [hoveredNode, rackChildrenMap, links, nodeHealthMap, liveItemsMap]);
 
   const connectStartScreen =
     connectingFromId != null ? latestNodeScreensRef.current[connectingFromId] : undefined;
@@ -1294,24 +1529,37 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
       <header className="z-30 w-full theme-topbar px-4 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
-            onClick={onBackToSite}
+            onClick={activeRack ? exitRack : onBackToSite}
             className="p-2 rounded-[var(--radius-button)] theme-btn theme-text-secondary hover:text-[var(--accent-primary)] transition-colors"
-            title="Volver a la vista del sitio"
+            title={activeRack ? 'Volver al plano general' : 'Volver a la vista del sitio'}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
             <h2 className="text-sm font-bold theme-text-primary font-display flex items-center gap-2">
               <Network className="w-4 h-4 theme-text-accent" />
-              Topología de Red
+              {activeRack ? `Rack: ${activeRack.label}` : 'Topología de Red'}
             </h2>
             <p className="text-[10px] theme-text-muted">
-              {site.name} · {nodes.length} nodos · {links.length} enlaces
+              {activeRack
+                ? `${site.name} · Mini topología interna (${visibleNodes.length} equipos · ${visibleLinks.length} enlaces)`
+                : `${site.name} · ${nodes.length} nodos (${rackNodes.length} racks) · ${links.length} enlaces`}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowTreePanel((v) => !v)}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-button)] text-xs font-semibold border transition-all ${
+              showTreePanel ? 'theme-pill-accent theme-text-primary' : 'theme-btn theme-text-secondary'
+            }`}
+            title="Vista en árbol de nodos y racks"
+          >
+            <ListTree className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Árbol</span>
+          </button>
           <button
             onClick={() => void refreshTrackedItems(true)}
             disabled={isRefreshingItems}
@@ -1361,7 +1609,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
             <div>
               <div className="text-[10px] font-mono uppercase theme-text-muted">Salud General</div>
               <div className="text-lg font-bold theme-text-primary leading-tight">
-                {nodes.filter((n) => nodeHealthMap[n.id]?.tone === 'ok').length}/{nodes.length}
+                {visibleNodes.filter((n) => nodeHealthMap[n.id]?.tone === 'ok').length}/{visibleNodes.length}
               </div>
             </div>
           </div>
@@ -1374,10 +1622,10 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
             </div>
             <div>
               <div className="text-[10px] font-mono uppercase theme-text-muted">Dispositivos</div>
-              <div className="text-lg font-bold theme-text-primary leading-tight">{nodes.length}</div>
+              <div className="text-lg font-bold theme-text-primary leading-tight">{visibleNodes.length}</div>
             </div>
           </div>
-          <span className="text-[10px] theme-text-muted">en mapa</span>
+          <span className="text-[10px] theme-text-muted">{activeRack ? 'en rack' : 'en mapa'}</span>
         </div>
 
         <div className="pointer-events-auto theme-card px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-lg">
@@ -1390,7 +1638,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
               <div className="text-lg font-bold theme-text-primary leading-tight">
                 {(() => {
                   let total = 0;
-                  for (const link of links) {
+                  for (const link of visibleLinks) {
                     const ev = linkEvalMap[link.id];
                     if (ev?.bpsEquivalent) total += ev.bpsEquivalent;
                   }
@@ -1411,7 +1659,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
             <div>
               <div className="text-[10px] font-mono uppercase theme-text-muted">Alertas</div>
               <div className="text-lg font-bold theme-text-primary leading-tight">
-                {nodes.filter((n) => {
+                {visibleNodes.filter((n) => {
                   const t = nodeHealthMap[n.id]?.tone;
                   return t === 'warn' || t === 'crit';
                 }).length}
@@ -1423,10 +1671,31 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
 
       {/* 3. ESCENA ISOMÉTRICA 2.5D */}
       <div ref={sceneSurfaceRef} className="relative flex-1 min-h-0">
+        {activeRack && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-full theme-card-elevated ring-1 ring-[var(--accent-border)] shadow-xl text-xs">
+            <button
+              type="button"
+              onClick={exitRack}
+              className="flex items-center gap-1 font-semibold theme-text-accent hover:underline"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Plano general
+            </button>
+            <span className="theme-text-muted">/</span>
+            <span className="font-bold theme-text-primary flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 theme-text-accent" />
+              {activeRack.label}
+            </span>
+            <span className="text-[10px] font-mono theme-text-muted">
+              ({visibleNodes.length} hosts · {visibleLinks.length} enlaces)
+            </span>
+          </div>
+        )}
+
         <TopologyIsometricScene
           ref={sceneRef}
-          nodes={nodes}
-          links={links}
+          nodes={visibleNodes}
+          links={visibleLinks}
           linkEvalMap={linkEvalMap}
           nodeHealthMap={nodeHealthMap}
           isConfigMode={isConfigMode}
@@ -1443,6 +1712,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
             setShowNodeItemPicker(false);
           }}
           onSelectLink={setSelectedLinkId}
+          onOpenRack={openRack}
           onMoveNode={handleMoveNode}
           onMoveEnd={flushPendingMove}
           onNodeDragFrame={handleNodeDragFrame}
@@ -1460,6 +1730,7 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
             onHoverNode={handleLabelHover}
             onHoverNodeEnd={handleLabelHoverEnd}
             onSelectNode={handleLabelSelect}
+            onOpenRack={openRack}
             onConnectStart={handleConnectStart}
           />
 
@@ -1496,45 +1767,102 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
             </svg>
           )}
 
-          {/* Tooltip Hover de Nodo */}
+          {/* Tooltip Hover de Nodo (simple o resumen multinodo si es Rack) */}
           {hoveredNode && !connectingFromId && (
             <div
               ref={nodeTooltipRef}
               style={{ left: 0, top: 0 }}
-              className="absolute z-30 w-64 theme-card-elevated ring-1 ring-[var(--accent-border)] p-3 shadow-2xl pointer-events-none transition-opacity duration-100"
+              className="absolute z-30 w-72 theme-card-elevated ring-1 ring-[var(--accent-border)] p-3 shadow-2xl pointer-events-none transition-opacity duration-100"
             >
               <div className="flex items-center justify-between gap-2 pb-1.5 theme-divider-b">
                 <div className="min-w-0">
-                  <div className="text-xs font-bold theme-text-primary truncate">
-                    {hoveredNode.label}
+                  <div className="text-xs font-bold theme-text-primary truncate flex items-center gap-1.5">
+                    {isRackNode(hoveredNode) && (
+                      <Layers className="w-3.5 h-3.5 theme-text-accent shrink-0" />
+                    )}
+                    <span className="truncate">{hoveredNode.label}</span>
                   </div>
                   <div className="text-[10px] font-mono theme-text-muted truncate">
-                    {hoveredNode.sublabel}
+                    {hoveredRackSummary
+                      ? `${hoveredRackSummary.childrenCount} equipos · ${hoveredRackSummary.internalLinksCount} enlaces internos`
+                      : hoveredNode.sublabel}
                   </div>
                 </div>
                 <StatusBadge status={hoveredNode.status} size="sm" />
               </div>
-              <div className="mt-2 space-y-1">
-                {hoveredNodeMetrics.map((m) => (
-                  <div
-                    key={m.key}
-                    className="flex items-center justify-between gap-2 text-[11px] font-mono"
-                  >
-                    <span className="theme-text-muted truncate">{m.label}</span>
-                    <span
-                      className={`shrink-0 font-semibold ${
-                        m.isError ? 'text-[var(--status-crit-text)]' : 'theme-text-accent'
-                      }`}
-                    >
-                      {m.value}
-                    </span>
+
+              {hoveredRackSummary ? (
+                <>
+                  <div className="mt-2 space-y-1">
+                    {hoveredRackSummary.childrenCount === 0 ? (
+                      <div className="text-[10px] font-mono theme-text-muted py-1">
+                        Rack vacío. Doble clic para agregar hosts.
+                      </div>
+                    ) : (
+                      hoveredRackSummary.rows.slice(0, 6).map((row) => (
+                        <div
+                          key={row.id}
+                          className="flex items-center justify-between gap-2 text-[11px] font-mono"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                row.tone === 'crit'
+                                  ? 'bg-[var(--status-crit-text)]'
+                                  : row.tone === 'warn'
+                                  ? 'bg-[var(--status-warn-text)]'
+                                  : row.tone === 'ok'
+                                  ? 'bg-[var(--status-ok-text)]'
+                                  : 'bg-[var(--status-unknown-text)]'
+                              }`}
+                            />
+                            <span className="theme-text-secondary truncate">{row.label}</span>
+                          </span>
+                          <span
+                            className={`shrink-0 font-semibold ${
+                              row.isError ? 'text-[var(--status-crit-text)]' : 'theme-text-accent'
+                            }`}
+                          >
+                            {row.summaryValue}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                    {hoveredRackSummary.childrenCount > 6 && (
+                      <div className="text-[10px] font-mono theme-text-muted pt-0.5">
+                        +{hoveredRackSummary.childrenCount - 6} equipos más…
+                      </div>
+                    )}
                   </div>
-                ))}
-              </div>
-              {(!hoveredNode.hoverItems || hoveredNode.hoverItems.length === 0) && (
-                <div className="mt-2 pt-1.5 theme-divider-t text-[9px] font-mono theme-text-muted">
-                  Clic para elegir qué ítems ver aquí
-                </div>
+                  <div className="mt-2 pt-1.5 theme-divider-t text-[9px] font-mono theme-text-accent">
+                    Doble clic para abrir la mini topología del rack
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="mt-2 space-y-1">
+                    {hoveredNodeMetrics.map((m) => (
+                      <div
+                        key={m.key}
+                        className="flex items-center justify-between gap-2 text-[11px] font-mono"
+                      >
+                        <span className="theme-text-muted truncate">{m.label}</span>
+                        <span
+                          className={`shrink-0 font-semibold ${
+                            m.isError ? 'text-[var(--status-crit-text)]' : 'theme-text-accent'
+                          }`}
+                        >
+                          {m.value}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {(!hoveredNode.hoverItems || hoveredNode.hoverItems.length === 0) && (
+                    <div className="mt-2 pt-1.5 theme-divider-t text-[9px] font-mono theme-text-muted">
+                      Clic para elegir qué ítems ver aquí
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -1710,6 +2038,11 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
                 </>
               ) : (
                 <>
+                  {activeRack && (
+                    <div className="px-2.5 py-1.5 rounded-[var(--radius-button)] bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[10px] theme-text-accent font-mono">
+                      Modo rack activo: los equipos que agregues irán dentro de {activeRack.label}.
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-1.5">
                     <input
                       type="text"
@@ -1726,11 +2059,15 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
                       className="theme-input px-2 py-1 text-[11px] font-mono"
                     />
                   </div>
-                  {LOGICAL_NODE_PRESETS.map((preset) => (
+                  {LOGICAL_NODE_PRESETS.filter((p) => !(activeRack && p.kind === 'rack')).map((preset) => (
                     <button
                       key={preset.label}
                       onClick={() => handleAddPresetNode(preset)}
-                      className="w-full px-2.5 py-2 rounded-[var(--radius-button)] border theme-btn text-left hover:border-[var(--accent-primary)] transition-all"
+                      className={`w-full px-2.5 py-2 rounded-[var(--radius-button)] border text-left hover:border-[var(--accent-primary)] transition-all ${
+                        preset.kind === 'rack'
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)]'
+                          : 'theme-btn'
+                      }`}
                     >
                       <div className="flex items-center gap-2">
                         <DeviceIcon type={preset.type} className="w-4 h-4 theme-text-accent shrink-0" />
@@ -1779,6 +2116,131 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
           </aside>
         )}
 
+        {/* PANEL FLOTANTE: ÁRBOL ESTRUCTURADO DE NODOS Y RACKS */}
+        {showTreePanel && !isConfigMode && (
+          <aside className="absolute top-3 left-3 bottom-3 z-30 w-72 max-w-[calc(100vw-24px)] theme-card-elevated flex flex-col overflow-hidden">
+            <div className="p-3 theme-divider-b flex items-center justify-between">
+              <div className="text-xs font-bold theme-text-primary flex items-center gap-1.5">
+                <ListTree className="w-4 h-4 theme-text-accent" />
+                Árbol de Topología
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTreePanel(false)}
+                className="p-1 rounded-[var(--radius-button)] theme-text-muted hover:text-[var(--text-primary)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
+              {nodes
+                .filter((n) => !n.parentRackId)
+                .map((node) => {
+                  const rack = isRackNode(node);
+                  const children = rack ? rackChildrenMap.get(node.id) ?? [] : [];
+                  const expanded = expandedRackIds[node.id] ?? true;
+                  const tone = nodeHealthMap[node.id]?.tone ?? 'neutral';
+                  return (
+                    <div key={node.id} className="space-y-0.5">
+                      <div
+                        className={`flex items-center gap-1.5 px-2 py-1.5 rounded-[var(--radius-button)] text-xs cursor-pointer transition-colors ${
+                          selectedNodeId === node.id || activeRackId === node.id
+                            ? 'bg-[var(--accent-soft)] border border-[var(--accent-border)]'
+                            : 'hover:bg-[var(--bg-surface-subtle)]'
+                        }`}
+                      >
+                        {rack ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedRackIds((prev) => ({ ...prev, [node.id]: !expanded }))
+                            }
+                            className="p-0.5 theme-text-muted hover:text-[var(--text-primary)]"
+                          >
+                            {expanded ? (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="w-4 shrink-0" />
+                        )}
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            tone === 'crit'
+                              ? 'bg-[var(--status-crit-text)]'
+                              : tone === 'warn'
+                              ? 'bg-[var(--status-warn-text)]'
+                              : tone === 'ok'
+                              ? 'bg-[var(--status-ok-text)]'
+                              : 'bg-[var(--status-unknown-text)]'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (rack) {
+                              openRack(node.id);
+                            } else {
+                              if (activeRackId) setActiveRackId(null);
+                              setSelectedNodeId(node.id);
+                              setSelectedLinkId(null);
+                            }
+                          }}
+                          className="flex-1 text-left truncate font-medium theme-text-primary"
+                        >
+                          {deriveShortLabel(node)}
+                        </button>
+                        {rack && (
+                          <span className="text-[10px] font-mono theme-text-accent shrink-0">
+                            {children.length}
+                          </span>
+                        )}
+                      </div>
+                      {rack && expanded && children.length > 0 && (
+                        <div className="pl-6 space-y-0.5 border-l border-[var(--border-color)] ml-3.5">
+                          {children.map((child) => {
+                            const cTone = nodeHealthMap[child.id]?.tone ?? 'neutral';
+                            return (
+                              <button
+                                key={child.id}
+                                type="button"
+                                onClick={() => {
+                                  if (activeRackId !== node.id) setActiveRackId(node.id);
+                                  setSelectedNodeId(child.id);
+                                  setSelectedLinkId(null);
+                                }}
+                                className={`w-full flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-button)] text-[11px] text-left transition-colors ${
+                                  selectedNodeId === child.id
+                                    ? 'bg-[var(--accent-soft)] theme-text-primary'
+                                    : 'theme-text-secondary hover:bg-[var(--bg-surface-subtle)]'
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    cTone === 'crit'
+                                      ? 'bg-[var(--status-crit-text)]'
+                                      : cTone === 'warn'
+                                      ? 'bg-[var(--status-warn-text)]'
+                                      : cTone === 'ok'
+                                      ? 'bg-[var(--status-ok-text)]'
+                                      : 'bg-[var(--status-unknown-text)]'
+                                  }`}
+                                />
+                                <span className="truncate flex-1">{deriveShortLabel(child)}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          </aside>
+        )}
+
         {/* PANEL DERECHO: DETALLES DEL NODO / CONEXIÓN + SELECTOR DE ÍTEMS */}
         {(selectedNode || selectedLink) && (
           <aside className="absolute top-3 right-3 bottom-3 z-30 w-80 max-w-[calc(100vw-24px)] theme-card-elevated flex flex-col overflow-hidden">
@@ -1810,95 +2272,256 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Metadata técnica */}
-                  <div className="theme-surface-subtle p-2.5 space-y-1.5 text-xs font-mono">
-                    <div className="flex justify-between gap-2">
-                      <span className="theme-text-muted">IP:</span>
-                      <span className="theme-text-primary">{selectedNode.ip}</span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="theme-text-muted">Modelo:</span>
-                      <span className="theme-text-secondary truncate max-w-[165px]">
-                        {selectedNode.modelName || selectedNode.sublabel}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="theme-text-muted">Uptime:</span>
-                      <span className="theme-text-secondary">
-                        {selectedNode.uptimeText ||
-                          (selectedDevice?.telemetry.uptimeDays !== undefined
-                            ? `${selectedDevice.telemetry.uptimeDays}d`
-                            : 'N/D')}
-                      </span>
-                    </div>
-                    {selectedNode.portsTotal && (
-                      <div className="flex justify-between gap-2">
-                        <span className="theme-text-muted">Puertos:</span>
-                        <span className="theme-text-accent">
-                          {selectedNode.portsActive ?? 0}/{selectedNode.portsTotal} UP
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Mini gráfico de área en vivo */}
-                  <div className="theme-surface-subtle p-2.5">
-                    <div className="text-[10px] font-mono theme-text-muted mb-1.5 flex items-center justify-between">
-                      <span>Actividad / Métrica</span>
-                      <span className="theme-text-accent">Última hora</span>
-                    </div>
-                    <TrafficHistoryChart points={trafficHistoryPoints} />
-                  </div>
-
-                  {/* Ítems configurados para Hover */}
-                  <div className="theme-surface-subtle p-2.5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-mono uppercase tracking-wider theme-text-secondary font-semibold">
-                        Ítems en Hover ({selectedNode.hoverItems?.length ?? 0})
-                      </span>
+                  {/* Metadata técnica o bloque multinodo si es Rack */}
+                  {isRackNode(selectedNode) ? (
+                    <>
                       <button
                         type="button"
-                        onClick={() => setShowNodeItemPicker((v) => !v)}
-                        className="text-[11px] font-semibold theme-text-accent hover:text-[var(--accent-primary)]"
+                        onClick={() => openRack(selectedNode.id)}
+                        className="w-full py-2 theme-btn-accent font-bold text-xs flex items-center justify-center gap-1.5"
                       >
-                        {showNodeItemPicker ? 'Ocultar selector' : 'Elegir ítems'}
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        <span>Entrar al rack (mini topología)</span>
                       </button>
-                    </div>
 
-                    {!showNodeItemPicker && (selectedNode.hoverItems?.length ?? 0) > 0 && (
-                      <div className="space-y-1">
-                        {selectedNode.hoverItems!.map((hi) => {
-                          const live = liveItemsMap[hi.itemid];
-                          const fmt = live
-                            ? formatZabbixReadingValue(live.value, live.units || hi.units || '')
-                            : { formatted: '…', isError: false };
-                          return (
-                            <div
-                              key={hi.itemid}
-                              className="flex items-center justify-between text-[11px] font-mono theme-surface-subtle px-2 py-1 rounded-[var(--radius-button)]"
-                            >
-                              <span className="theme-text-secondary truncate">{hi.name}</span>
-                              <span className="theme-text-accent shrink-0 ml-2">{fmt.formatted}</span>
+                      <div className="theme-surface-subtle p-2.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-mono uppercase tracking-wider theme-text-secondary font-semibold">
+                            Equipos en este Rack ({(rackChildrenMap.get(selectedNode.id) ?? []).length})
+                          </span>
+                        </div>
+
+                        {(rackChildrenMap.get(selectedNode.id) ?? []).length === 0 ? (
+                          <div className="text-[11px] font-mono theme-text-muted py-1">
+                            Sin equipos todavía. Entrá al rack en Modo Config o mové uno abajo.
+                          </div>
+                        ) : (
+                          <div className="space-y-1 max-h-48 overflow-y-auto">
+                            {(rackChildrenMap.get(selectedNode.id) ?? []).map((child) => {
+                              const cTone = nodeHealthMap[child.id]?.tone ?? 'neutral';
+                              return (
+                                <div
+                                  key={child.id}
+                                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-button)] bg-[var(--bg-surface)] border border-[var(--border-color)] text-[11px]"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveRackId(selectedNode.id);
+                                      setSelectedNodeId(child.id);
+                                    }}
+                                    className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+                                  >
+                                    <span
+                                      className={`w-2 h-2 rounded-full shrink-0 ${
+                                        cTone === 'crit'
+                                          ? 'bg-[var(--status-crit-text)]'
+                                          : cTone === 'warn'
+                                          ? 'bg-[var(--status-warn-text)]'
+                                          : cTone === 'ok'
+                                          ? 'bg-[var(--status-ok-text)]'
+                                          : 'bg-[var(--status-unknown-text)]'
+                                      }`}
+                                    />
+                                    <span className="truncate font-medium theme-text-primary">
+                                      {child.label}
+                                    </span>
+                                  </button>
+                                  <span className="text-[10px] font-mono theme-text-muted shrink-0">
+                                    {child.ip}
+                                  </span>
+                                  {isConfigMode && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAssignNodeToRack(child.id, undefined)}
+                                      title="Sacar del rack (volver al plano general)"
+                                      className="p-0.5 theme-text-muted hover:text-[var(--status-crit-text)]"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {isConfigMode && (
+                          <div className="pt-1.5 theme-divider-t space-y-1.5">
+                            <div className="text-[10px] font-mono theme-text-muted">
+                              Agregar o mover equipo a este rack:
                             </div>
-                          );
-                        })}
+                            <div className="flex gap-1.5">
+                              <select
+                                value={rackAssignChoice}
+                                onChange={(e) => setRackAssignChoice(e.target.value)}
+                                className="theme-input flex-1 min-w-0 px-2 py-1 text-[11px]"
+                              >
+                                <option value="">Elegir equipo…</option>
+                                {nodes
+                                  .filter((n) => !isRackNode(n) && n.parentRackId !== selectedNode.id)
+                                  .map((n) => (
+                                    <option key={n.id} value={`node:${n.id}`}>
+                                      [Plano] {n.label}
+                                    </option>
+                                  ))}
+                                {allSiteDevices
+                                  .filter((d) => !alreadyAddedDeviceIds.has(d.id))
+                                  .map((d) => (
+                                    <option key={d.id} value={`dev:${d.id}`}>
+                                      [Zabbix] {d.name} ({d.ip})
+                                    </option>
+                                  ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!rackAssignChoice}
+                                onClick={() => {
+                                  if (rackAssignChoice.startsWith('node:')) {
+                                    handleAssignNodeToRack(
+                                      rackAssignChoice.slice(5),
+                                      selectedNode.id
+                                    );
+                                  } else if (rackAssignChoice.startsWith('dev:')) {
+                                    const dev = allSiteDevices.find(
+                                      (d) => d.id === rackAssignChoice.slice(4)
+                                    );
+                                    if (dev) {
+                                      const existingChildren =
+                                        rackChildrenMap.get(selectedNode.id) ?? [];
+                                      const idx = existingChildren.length;
+                                      const newNode: TopologyNode = {
+                                        id: `node-${dev.id}`,
+                                        deviceId: dev.id,
+                                        siteId: site.id,
+                                        kind: 'host',
+                                        parentRackId: selectedNode.id,
+                                        label: dev.name,
+                                        sublabel: dev.model || dev.type.toUpperCase(),
+                                        modelName: dev.model,
+                                        type: dev.type,
+                                        role: inferRoleFromDevice(dev),
+                                        x: 240 + (idx % 3) * 220,
+                                        y: 140 + Math.floor(idx / 3) * 180,
+                                        status: dev.status,
+                                        ip: dev.ip || 'Sin IP',
+                                        portsTotal:
+                                          dev.telemetry.portsTotal ?? dev.telemetry.totalPorts,
+                                        portsActive:
+                                          dev.telemetry.portsActive ??
+                                          dev.telemetry.activePortsCount,
+                                      };
+                                      const nextNodes = [...nodes, newNode];
+                                      setNodes(nextNodes);
+                                      persistTopology(nextNodes, links, true);
+                                      showToast(
+                                        `${dev.name} agregado dentro de ${selectedNode.label}.`
+                                      );
+                                    }
+                                  }
+                                  setRackAssignChoice('');
+                                }}
+                                className="px-2.5 py-1 rounded-[var(--radius-button)] theme-btn-accent text-[11px] font-semibold disabled:opacity-40"
+                              >
+                                Sumar
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="theme-surface-subtle p-2.5 space-y-1.5 text-xs font-mono">
+                        <div className="flex justify-between gap-2">
+                          <span className="theme-text-muted">IP:</span>
+                          <span className="theme-text-primary">{selectedNode.ip}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="theme-text-muted">Modelo:</span>
+                          <span className="theme-text-secondary truncate max-w-[165px]">
+                            {selectedNode.modelName || selectedNode.sublabel}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="theme-text-muted">Uptime:</span>
+                          <span className="theme-text-secondary">
+                            {selectedNode.uptimeText ||
+                              (selectedDevice?.telemetry.uptimeDays !== undefined
+                                ? `${selectedDevice.telemetry.uptimeDays}d`
+                                : 'N/D')}
+                          </span>
+                        </div>
+                        {selectedNode.portsTotal && (
+                          <div className="flex justify-between gap-2">
+                            <span className="theme-text-muted">Puertos:</span>
+                            <span className="theme-text-accent">
+                              {selectedNode.portsActive ?? 0}/{selectedNode.portsTotal} UP
+                            </span>
+                          </div>
+                        )}
+                      </div>
 
-                    {(showNodeItemPicker || isConfigMode) && (
-                      <div className="pt-1 theme-divider-t">
-                        <NodeHoverItemPicker
-                          hostId={selectedNode.deviceId}
-                          siteDevices={allSiteDevices}
-                          selectedItems={selectedNode.hoverItems ?? []}
-                          onChange={(nextItems) =>
-                            handleUpdateNodeHoverItems(selectedNode.id, nextItems)
-                          }
-                          onSeedLiveItems={seedLiveItems}
-                        />
+                      {/* Mini gráfico de área en vivo */}
+                      <div className="theme-surface-subtle p-2.5">
+                        <div className="text-[10px] font-mono theme-text-muted mb-1.5 flex items-center justify-between">
+                          <span>Actividad / Métrica</span>
+                          <span className="theme-text-accent">Última hora</span>
+                        </div>
+                        <TrafficHistoryChart points={trafficHistoryPoints} />
                       </div>
-                    )}
-                  </div>
+
+                      {/* Ítems configurados para Hover */}
+                      <div className="theme-surface-subtle p-2.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-mono uppercase tracking-wider theme-text-secondary font-semibold">
+                            Ítems en Hover ({selectedNode.hoverItems?.length ?? 0})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowNodeItemPicker((v) => !v)}
+                            className="text-[11px] font-semibold theme-text-accent hover:text-[var(--accent-primary)]"
+                          >
+                            {showNodeItemPicker ? 'Ocultar selector' : 'Elegir ítems'}
+                          </button>
+                        </div>
+
+                        {!showNodeItemPicker && (selectedNode.hoverItems?.length ?? 0) > 0 && (
+                          <div className="space-y-1">
+                            {selectedNode.hoverItems!.map((hi) => {
+                              const live = liveItemsMap[hi.itemid];
+                              const fmt = live
+                                ? formatZabbixReadingValue(live.value, live.units || hi.units || '')
+                                : { formatted: '…', isError: false };
+                              return (
+                                <div
+                                  key={hi.itemid}
+                                  className="flex items-center justify-between text-[11px] font-mono theme-surface-subtle px-2 py-1 rounded-[var(--radius-button)]"
+                                >
+                                  <span className="theme-text-secondary truncate">{hi.name}</span>
+                                  <span className="theme-text-accent shrink-0 ml-2">{fmt.formatted}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {(showNodeItemPicker || isConfigMode) && (
+                          <div className="pt-1 theme-divider-t">
+                            <NodeHoverItemPicker
+                              hostId={selectedNode.deviceId}
+                              siteDevices={allSiteDevices}
+                              selectedItems={selectedNode.hoverItems ?? []}
+                              onChange={(nextItems) =>
+                                handleUpdateNodeHoverItems(selectedNode.id, nextItems)
+                              }
+                              onSeedLiveItems={seedLiveItems}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
 
                   {/* Sprite 2.5D manual */}
                   <div className="theme-surface-subtle p-2.5 space-y-1">
@@ -1964,6 +2587,30 @@ export const NetworkTopologyView: React.FC<NetworkTopologyViewProps> = ({
                         className="theme-input w-full px-2 py-1 text-xs font-mono"
                         placeholder="IP"
                       />
+                      {!isRackNode(selectedNode) && rackNodes.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-mono theme-text-muted">
+                            Ubicado en rack
+                          </div>
+                          <select
+                            value={selectedNode.parentRackId ?? ''}
+                            onChange={(e) =>
+                              handleAssignNodeToRack(
+                                selectedNode.id,
+                                e.target.value || undefined
+                              )
+                            }
+                            className="theme-input w-full px-2 py-1 text-xs"
+                          >
+                            <option value="">Ninguno (plano general)</option>
+                            {rackNodes.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleDeleteNode(selectedNode.id)}

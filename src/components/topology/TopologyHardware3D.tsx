@@ -1,5 +1,5 @@
 import React, { useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { ThreeEvent, useFrame } from '@react-three/fiber';
 import { RoundedBox } from '@react-three/drei';
 import * as THREE from 'three';
 import { DeviceType, OperationalStatus, TopologyNode } from '../../types/monitoring';
@@ -714,10 +714,10 @@ export interface TopologyHardwareNode3DProps {
   isSelected: boolean;
   isHovered: boolean;
   isConnectTarget: boolean;
-  onPointerOver: (e: any) => void;
-  onPointerOut: (e: any) => void;
-  onPointerDown: (e: any) => void;
-  onClick: (e: any) => void;
+  onPointerOver: (e: ThreeEvent<PointerEvent>) => void;
+  onPointerOut: (e: ThreeEvent<PointerEvent>) => void;
+  onPointerDown: (e: ThreeEvent<PointerEvent>) => void;
+  onClick: (e: ThreeEvent<MouseEvent>) => void;
 }
 
 export const TopologyHardwareNode3D: React.FC<TopologyHardwareNode3DProps> = ({

@@ -45,6 +45,7 @@ export interface TopologyIsometricSceneProps {
   onHoverLink: (linkId: string | null) => void;
   onSelectNode: (nodeId: string | null) => void;
   onSelectLink: (linkId: string | null) => void;
+  onOpenRack?: (nodeId: string) => void;
   onMoveNode: (nodeId: string, x: number, y: number) => void;
   /** Se dispara al soltar el arrastre, para persistir una sola vez. */
   onMoveEnd?: () => void;
@@ -122,6 +123,7 @@ interface NodeSpriteProps {
   onHover: (id: string | null) => void;
   onSelectNode: (id: string | null) => void;
   onSelectLink: (id: string | null) => void;
+  onOpenRack?: (id: string) => void;
   onMove: (nodeId: string, x: number, y: number) => void;
   onMoveEnd?: () => void;
   onDragFrame?: (nodeId: string, dxWorld: number, dyWorld: number, zoom: number) => void;
@@ -140,6 +142,7 @@ const NodeSprite = React.memo(function NodeSprite({
   onHover,
   onSelectNode,
   onSelectLink,
+  onOpenRack,
   onMove,
   onMoveEnd,
   onDragFrame,
@@ -263,6 +266,12 @@ const NodeSprite = React.memo(function NodeSprite({
       }}
       title={`${node.label} · ${node.ip}`}
       onPointerDown={handlePointerDown}
+      onDoubleClick={(e) => {
+        if (node.kind === 'rack' || node.type === 'rack') {
+          e.stopPropagation();
+          onOpenRack?.(node.id);
+        }
+      }}
       onPointerEnter={() => onHover(node.id)}
       onPointerLeave={() => onHover(null)}
     >
@@ -512,6 +521,7 @@ export const TopologyIsometricScene = forwardRef<
     onHoverLink,
     onSelectNode,
     onSelectLink,
+    onOpenRack,
     onMoveNode,
     onMoveEnd,
     onNodeDragFrame,
@@ -869,6 +879,7 @@ export const TopologyIsometricScene = forwardRef<
             onHover={onHoverNode}
             onSelectNode={onSelectNode}
             onSelectLink={onSelectLink}
+            onOpenRack={onOpenRack}
             onMove={onMoveNode}
             onMoveEnd={onMoveEnd}
             onDragFrame={handleNodeDragFrame}

@@ -48,10 +48,24 @@ export function createZabbixClient({ url, token, validateCerts, timeoutMs }) {
   }
 
   // Cache en memoria: muchos navegadores, una sola consulta a Zabbix por intervalo.
+  const MAX_CACHE_ENTRIES = 500;
+  function pruneCache(now) {
+    for (const [k, v] of cache.entries()) {
+      if (!v.pending && v.expires <= now) cache.delete(k);
+    }
+    while (cache.size >= MAX_CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
+
   async function cached(key, ttlMs, fn, { force = false } = {}) {
+    const now = Date.now();
     const hit = cache.get(key);
-    if (!force && hit && hit.expires > Date.now()) return hit.value;
+    if (!force && hit && hit.expires > now) return hit.value;
     if (!force && hit?.pending) return hit.pending;
+    if (cache.size >= MAX_CACHE_ENTRIES) pruneCache(now);
     const pending = fn().then((value) => { cache.set(key, { value, expires: Date.now() + ttlMs }); return value; })
       .catch((e) => { cache.delete(key); throw e; });
     cache.set(key, { ...(hit ?? {}), pending, expires: 0 });

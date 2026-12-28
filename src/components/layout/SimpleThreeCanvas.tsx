@@ -1,10 +1,9 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls, Stars, Html } from '@react-three/drei';
+import { OrbitControls, Stars } from '@react-three/drei';
 import * as THREE from 'three';
 import { motion } from 'framer-motion';
 import { EASE_OUT } from '../../lib/motion';
-import type { StarsProps } from '@react-three/drei';
 
 interface SimpleThreeCanvasProps {
   /** Currently active tab to sync with sidebar */
@@ -123,7 +122,7 @@ const CursorSpotlight: React.FC = () => {
   const spotlightRef = useRef<THREE.SpotLight>(null);
   const targetRef = useRef<THREE.Object3D>(new THREE.Object3D());
   
-  useFrame((state) => {
+  useFrame(() => {
     if (spotlightRef.current && targetRef.current) {
       // Smoothly follow mouse
       const target = new THREE.Vector3(
@@ -286,7 +285,6 @@ const ThreeScene: React.FC<{ activeTab?: string }> = ({ activeTab }) => {
  */
 export const SimpleThreeCanvas: React.FC<SimpleThreeCanvasProps> = ({
   activeTab,
-  onTabChange,
   className = '',
 }) => {
   const [isReady, setIsReady] = useState(false);

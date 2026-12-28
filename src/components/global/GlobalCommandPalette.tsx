@@ -1,6 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Device, Site, SiteId, FunctionalAreaId } from '../../types/monitoring';
-import { SITES } from '../../data/mockData';
 import {
   Search,
   Command,
@@ -8,10 +7,7 @@ import {
   LayoutDashboard,
   Globe,
   Settings,
-  Users,
   Clock,
-  Zap,
-  Filter,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -103,7 +99,6 @@ export const GlobalCommandPalette: React.FC<GlobalCommandPaletteProps> = ({
   onOpenSettings,
   onTogglePause,
   isPaused,
-  isLive,
 }) => {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -170,7 +165,7 @@ export const GlobalCommandPalette: React.FC<GlobalCommandPaletteProps> = ({
 
       // Show enabled sites
       enabledSites.slice(0, 5).forEach((siteId) => {
-        const site = SITES.find((s) => s.id === siteId);
+        const site = sites.find((s) => s.id === siteId);
         if (site) {
           result.push({
             type: 'site',
@@ -213,9 +208,9 @@ export const GlobalCommandPalette: React.FC<GlobalCommandPaletteProps> = ({
     }
 
     return result;
-  }, [q, filteredDevices, filteredSites, enabledSites, isPaused]);
+  }, [q, filteredDevices, filteredSites, enabledSites, sites, isPaused]);
 
-  const handleSelect = (item: CommandItem) => {
+  const handleSelect = useCallback((item: CommandItem) => {
     switch (item.type) {
       case 'device':
         onSelectDevice(item.value as Device);
@@ -240,31 +235,29 @@ export const GlobalCommandPalette: React.FC<GlobalCommandPaletteProps> = ({
         }
     }
     onClose();
-  };
+  }, [onSelectDevice, onSelectSite, onNavigateHome, onNavigateGlobalArea, enabledAreas, onOpenSettings, onTogglePause, onClose]);
 
   // Navigate with keyboard
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (!isOpen) return;
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setSelectedIndex((prev) => (prev + 1) % commands.length);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setSelectedIndex((prev) => (prev - 1 + commands.length) % commands.length);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (commands[selectedIndex]) {
-        handleSelect(commands[selectedIndex]);
-      }
-    }
-  };
-
   useEffect(() => {
-    if (isOpen) {
-      document.addEventListener('keydown', handleKeyDown);
-    }
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (commands.length === 0) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex((prev) => (prev + 1) % commands.length);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex((prev) => (prev - 1 + commands.length) % commands.length);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (commands[selectedIndex]) {
+          handleSelect(commands[selectedIndex]);
+        }
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, commands.length, selectedIndex]);
+  }, [isOpen, commands, selectedIndex, handleSelect]);
 
   if (!isOpen) return null;
 

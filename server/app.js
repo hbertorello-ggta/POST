@@ -1,5 +1,5 @@
 import Fastify from 'fastify';
-import { pool as defaultPool, cachedQuery, invalidateQueryCache } from './db.js';
+import { pool as defaultPool, createQueryCache } from './db.js';
 import { ZabbixError } from './zabbix.js';
 import { classify, matchesCondition, validateRules } from './classify.js';
 import { fetchHostDetailTelemetry, fetchHostHistory, fetchLiveDashboard, fetchZabbixItemValues } from './zabbixData.js';
@@ -51,10 +51,26 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
   if (!zabbix) throw new Error('buildApp requiere un cliente Zabbix');
   if (!config) throw new Error('buildApp requiere configuracion');
 
-  const app = Fastify({ logger: logger ?? { level: process.env.LOG_LEVEL ?? 'info' } });
+  const app = Fastify({
+    logger: logger ?? { level: process.env.LOG_LEVEL ?? 'info' },
+    trustProxy: config.trustProxy ?? 'loopback',
+  });
   const access = createAccess({ zabbix });
   const adClient = ad ?? createAdClient(config.ad);
   const query = (text, params) => pool.query(text, params);
+  const { cachedQuery, invalidateQueryCache } = createQueryCache(pool);
+  const dashboardCache = new Map();
+  const DASHBOARD_CACHE_TTL = 10_000; // 10s cache para usuarios con mismos sitios
+  const invalidateDashboardCache = (userId = null) => {
+    if (!userId) {
+      dashboardCache.clear();
+      return;
+    }
+    const prefix = userId + ':';
+    for (const key of dashboardCache.keys()) {
+      if (key.startsWith(prefix)) dashboardCache.delete(key);
+    }
+  };
   const bad = (reply, msg, code = 400) => reply.code(code).send({ error: msg });
   const superadmin = (req) => Boolean(req.auth?.user.role.isSuperadmin);
 
@@ -170,7 +186,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
       });
     }
     await destroySession(pool, req.sessionToken);
-    reply.header('set-cookie', clearCookie(SESSION_COOKIE));
+    reply.header('set-cookie', clearCookie(SESSION_COOKIE, cookieOptions(config)));
     return { ok: true };
   });
 
@@ -232,6 +248,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
         [c, name.trim(), location, active, sort_order]
       );
       invalidateQueryCache('sites');
+      invalidateDashboardCache();
       await audit(pool, req, {
         action: 'site.create',
         targetType: 'site',
@@ -257,6 +274,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
     );
     if (!rows[0]) return reply.code(404).send({ error: 'Sitio no encontrado' });
     invalidateQueryCache('sites');
+    invalidateDashboardCache();
     await audit(pool, req, {
       action: 'site.update',
       targetType: 'site',
@@ -271,6 +289,8 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
     const code = String(req.params.code ?? '').toUpperCase();
     const { rowCount } = await query('DELETE FROM sites WHERE code = $1', [code]);
     if (!rowCount) return reply.code(404).send({ error: 'Sitio no encontrado' });
+    invalidateQueryCache('sites');
+    invalidateDashboardCache();
     await audit(pool, req, {
       action: 'site.delete',
       targetType: 'site',
@@ -330,6 +350,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
         [code, label.trim(), icon, priority, JSON.stringify(rules), active, sort_order]
       );
       invalidateQueryCache('device_categories');
+      invalidateDashboardCache();
       await audit(pool, req, {
         action: 'category.create',
         targetType: 'category',
@@ -355,6 +376,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
     );
     if (!rows[0]) return reply.code(404).send({ error: 'Categoria no encontrada' });
     invalidateQueryCache('device_categories');
+    invalidateDashboardCache();
     await audit(pool, req, {
       action: 'category.update',
       targetType: 'category',
@@ -366,6 +388,8 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
   app.delete('/api/categories/:code', { preHandler: requirePermission('catalog.categories.manage') }, async (req, reply) => {
     const { rowCount } = await query('DELETE FROM device_categories WHERE code = $1', [req.params.code]);
     if (!rowCount) return reply.code(404).send({ error: 'Categoria no encontrada' });
+    invalidateQueryCache('device_categories');
+    invalidateDashboardCache();
     await audit(pool, req, {
       action: 'category.delete',
       targetType: 'category',
@@ -396,6 +420,8 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
     }
     if (!next.display_name && !next.category_code && !next.criticality && !next.hidden) {
       await query('DELETE FROM host_config WHERE user_id=$1 AND hostid=$2', [user, hostid]);
+      invalidateQueryCache('host_config');
+      invalidateDashboardCache(user);
       return { hostid, ...next };
     }
     try {
@@ -405,6 +431,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
         [user, hostid, next.display_name, next.category_code, next.criticality, next.hidden]
       );
       invalidateQueryCache('host_config');
+      invalidateDashboardCache(user);
     } catch (e) {
       if (e.code === '23503') return bad(reply, 'La categoria no existe');
       throw e;
@@ -422,6 +449,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
     await access.assertHost(req.auth, req.params.hostid);
     await query('DELETE FROM host_config WHERE user_id=$1 AND hostid=$2', [req.auth.user.id, req.params.hostid]);
     invalidateQueryCache('host_config');
+    invalidateDashboardCache(req.auth.user.id);
     return reply.code(204).send();
   });
 
@@ -530,10 +558,6 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
   });
 
   // ---- Datos en tiempo real de Zabbix (dashboard, telemetria e historico) ----
-  // Cache en memoria por combinación de sitios autorizados (key = siteCodes ordenados + userId)
-  const dashboardCache = new Map();
-  const DASHBOARD_CACHE_TTL = 10_000; // 10s cache para usuarios con mismos sitios
-
   app.get('/api/zabbix/dashboard', { preHandler: requirePermission('monitoring.dashboard.view') }, async (req) => {
     const force = flag(req.query?.force);
     const limit = Math.min(5000, Math.max(100, Number(req.query?.limit ?? 2000))); // paginación opcional
@@ -544,7 +568,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
     ]);
     const dbSites = superadmin(req) ? sitesRes.rows : sitesRes.rows.filter((s) => (req.auth.siteCodes ?? []).includes(s.code));
     const userSiteCodes = req.auth.siteCodes ?? [];
-    const cacheKey = `${req.auth.user.id}:${userSiteCodes.sort().join(',')}`;
+    const cacheKey = `${req.auth.user.id}:${[...userSiteCodes].sort().join(',')}:${limit}`;
 
     if (!force) {
       const cached = dashboardCache.get(cacheKey);
@@ -655,6 +679,7 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
     const itemIds = req.body?.itemIds;
     const force = Boolean(req.body?.force);
     if (!Array.isArray(itemIds)) return bad(reply, 'Se esperaba { itemIds: [...] }');
+    if (itemIds.length > 500) return bad(reply, 'Se excede el limite de 500 items por consulta');
     if (!zabbix.configured) return { items: [], fetchedAt: new Date().toISOString(), unconfigured: true };
     await access.assertItems(req.auth, itemIds);
     return fetchZabbixItemValues(zabbix, itemIds, force);
@@ -1181,7 +1206,9 @@ export function buildApp({ pool = defaultPool, zabbix, ad, config, logger } = {}
       const userId = req.auth.user.id;
       const assistantMessage = assistantRows[0];
       setImmediate(() => {
-        assistant.process({ sessionId: session.id, userId, messageId: assistantMessage.id }).catch(() => {});
+        assistant.process({ sessionId: session.id, userId, messageId: assistantMessage.id }).catch((err) => {
+          app.log.error({ err, sessionId: session.id, messageId: assistantMessage.id }, 'Error procesando turno de asistente');
+        });
       });
 
       return reply.code(202).send({ userMessage: userRows[0], assistantMessage });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { classify } from './classify.js';
 
 export const SUMMARY_ITEM_KEYS = [
@@ -437,10 +438,14 @@ export async function fetchLiveDashboard(zabbix, { dbSites = [], categories = []
 
   // Resolver hostid para cada problema activo via trigger.get
   const triggerIds = [...new Set(rawProblems.map((p) => p.objectid).filter(Boolean))];
+  const triggerKey =
+    triggerIds.length > 0
+      ? createHash('sha1').update(triggerIds.slice().sort().join(',')).digest('hex').slice(0, 16)
+      : '';
   const triggers =
     triggerIds.length > 0
       ? await zabbix.cached(
-          `live:triggers:${triggerIds.length}:${triggerIds[0]}`,
+          `live:triggers:${triggerKey}`,
           ttl,
           () =>
             zabbix.rpc('trigger.get', {
@@ -570,12 +575,11 @@ export async function fetchLiveDashboard(zabbix, { dbSites = [], categories = []
     for (const d of siteDevs) areasSet.add(d.areaId);
 
     // A-08: Regla crítica si disponibilidad < 80% o host core caído
-    // Un "host core" es un dispositivo con criticalidad 'productive' o tipo 'server'/'switch' con role 'core'
+    // Un "host core" es un dispositivo crítico (productive) o servidor/switch en estado critical
     const hasCoreDown = siteDevs.some(
       (d) =>
-        d.criticality === 'productive' ||
-        d.type === 'server' ||
-        (d.type === 'switch' && d.status === 'critical')
+        d.status === 'critical' &&
+        (d.criticality === 'productive' || d.type === 'server' || d.type === 'switch')
     );
     const hasCrit = siteDevs.some((d) => d.status === 'critical');
     const hasWarn = siteDevs.some((d) => d.status === 'warning');
@@ -970,11 +974,24 @@ export async function fetchHostHistory(zabbix, hostid, period = '24h', requested
 
   const [pSeries, sSeries] = await Promise.all([loadItemSeries(primary), loadItemSeries(secondary)]);
 
-  const points = pSeries.map((pt, idx) => ({
+  // Alinea la serie secundaria por timestamp (clock) mas cercano en lugar de indice crudo.
+  let sIdx = 0;
+  const findNearestSecondary = (targetClock) => {
+    if (sSeries.length === 0) return undefined;
+    while (
+      sIdx + 1 < sSeries.length &&
+      Math.abs(sSeries[sIdx + 1].clock - targetClock) <= Math.abs(sSeries[sIdx].clock - targetClock)
+    ) {
+      sIdx += 1;
+    }
+    return sSeries[sIdx]?.val;
+  };
+
+  const points = pSeries.map((pt) => ({
     time: formatBucketLabel(pt.clock, period),
     clock: pt.clock,
     value: pt.val,
-    secondary: sSeries[idx]?.val,
+    secondary: findNearestSecondary(pt.clock),
   }));
 
   return {

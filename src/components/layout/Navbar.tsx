@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -9,12 +9,9 @@ import {
   VolumeX,
   LogOut,
   UserCircle,
-  Pause,
-  Play,
-  Clock,
 } from 'lucide-react';
 import { Device, Site } from '../../types/monitoring';
-import { timeAgo } from '../../lib/date';
+import { ZabbixPollInterval } from '../../lib/zabbixApi';
 
 export interface NavbarUser {
   displayName: string;
@@ -38,13 +35,13 @@ interface NavbarProps {
   onSelectSite: (siteId: string) => void;
   isSoundEnabled?: boolean;
   onToggleSound?: () => void;
-  isPaused?: boolean;
-  onTogglePause?: () => void;
   zabbixLive?: {
     isLive: boolean;
     isRefreshing: boolean;
     lastSyncAt: string | null;
     error: string | null;
+    pollInterval: ZabbixPollInterval;
+    onChangePollInterval: (interval: ZabbixPollInterval) => void;
     onRefresh: () => void;
   };
 }
@@ -64,8 +61,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectSite,
   isSoundEnabled = true,
   onToggleSound,
-  isPaused = false,
-  onTogglePause,
   zabbixLive,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -149,7 +144,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 setIsSearchOpen(true);
               }}
               onFocus={() => setIsSearchOpen(true)}
-              placeholder="Buscar switch, servidor, IP (ej: 10.20.0.1, FortiGate, Pilar)..."
+              placeholder="Buscar switch, servidor, sitio, IP..."
               className="w-full theme-input pl-9 pr-7 py-1.5 text-xs transition-all font-mono"
             />
             {searchQuery && (
@@ -233,82 +228,60 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Right Info & Actions Zone */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          {/* ZABBIX LIVE STATUS & MANUAL REFRESH */}
+          {/* ZABBIX LIVE STATUS, INTERVAL SELECTOR & MANUAL REFRESH */}
           {zabbixLive && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={zabbixLive.onRefresh}
                 disabled={zabbixLive.isRefreshing}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono transition-all cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-1.5 h-7 px-3 text-xs font-mono transition-all cursor-pointer ${
                   zabbixLive.error
-                    ? 'theme-status-warning'
+                    ? 'theme-status-critical'
                     : zabbixLive.isLive
                     ? 'theme-status-normal'
                     : 'theme-btn'
                 }`}
                 title={
                   zabbixLive.error
-                    ? `Error Zabbix: ${zabbixLive.error} (clic para reintentar)`
+                    ? `Error Zabbix: ${zabbixLive.error} (clic para forzar sincronización)`
                     : zabbixLive.lastSyncAt
-                    ? `Zabbix conectado en tiempo real · Última sincronización: ${
+                    ? `Zabbix conectado · Última sincronización: ${
                         new Date(zabbixLive.lastSyncAt).toLocaleTimeString('es-AR')
-                      } (clic para actualizar ahora)`
-                    : 'Conectando con Zabbix...'
+                      } (clic para forzar sincronización)`
+                    : 'Conectando con Zabbix (clic para forzar sincronización)...'
                 }
               >
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
                     zabbixLive.error
-                      ? 'bg-amber-400'
+                      ? 'bg-rose-500'
                       : zabbixLive.isLive
-                      ? 'bg-emerald-400 animate-pulse'
-                      : isPaused
-                      ? 'bg-amber-400'
+                      ? `bg-emerald-400${zabbixLive.pollInterval === 'off' ? '' : ' animate-pulse'}`
                       : 'bg-slate-400'
                   }`}
                 />
-                <span className="hidden lg:inline font-semibold">
-                  {zabbixLive.error
-                    ? 'Offline'
-                    : isPaused
-                    ? 'Pausado'
-                    : zabbixLive.isLive
-                    ? 'Zabbix Live'
-                    : 'Conectando'}
+                <span className="font-semibold whitespace-nowrap">
+                  Zabbix Live
                 </span>
                 <RefreshCw
-                  className={`w-3 h-3 opacity-80 ${zabbixLive.isRefreshing ? 'animate-spin' : ''}`}
+                  className={`w-3.5 h-3.5 opacity-85 ${zabbixLive.isRefreshing ? 'animate-spin' : ''}`}
                 />
               </button>
 
-              {/* Paused Data Freshness Indicator & Sondeo Pause Toggle */}
-              {zabbixLive.lastSyncAt && (
-                <>
-                  <span className="hidden md:flex items-center gap-1 text-[10px] font-mono theme-text-muted">
-                    <Clock className="w-2.5 h-2.5" />
-                    Última actualización: {timeAgo(zabbixLive.lastSyncAt)}
-                  </span>
-
-                  {onTogglePause && (
-                    <button
-                      onClick={onTogglePause}
-                      className={`p-1.5 text-[10px] font-mono rounded transition-all ${
-                        isPaused
-                          ? 'theme-status-warning'
-                          : 'theme-text-muted hover:theme-text-accent'
-                      }`}
-                      title={
-                        isPaused
-                          ? 'Reanudar sondeo de datos (clic para continuar)'
-                          : 'Pausar sondeo de datos (clic para detener refresco automático)'
-                      }
-                    >
-                      {isPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
-                    </button>
-                  )}
-                </>
-              )}
+              <select
+                value={zabbixLive.pollInterval}
+                onChange={(e) => zabbixLive.onChangePollInterval(e.target.value as ZabbixPollInterval)}
+                className="theme-input h-7 px-1 text-xs font-mono font-semibold text-center cursor-pointer min-w-[45px] leading-none"
+                style={{ textAlignLast: 'center' }}
+                title="Intervalo de sincronización automática con Zabbix (por defecto 5m)"
+                aria-label="Intervalo de sincronización con Zabbix"
+              >
+                <option value="1m" className="text-center">1m</option>
+                <option value="5m" className="text-center">5m</option>
+                <option value="10m" className="text-center">10m</option>
+                <option value="off" className="text-center">off</option>
+              </select>
             </div>
           )}
 
@@ -316,7 +289,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {onToggleSound && (
             <button
               onClick={onToggleSound}
-              className={`p-1.5 text-xs transition-all theme-btn ${
+              className={`inline-flex items-center justify-center h-7 w-7 text-xs transition-all theme-btn ${
                 isSoundEnabled ? 'theme-text-accent' : 'theme-text-muted opacity-70'
               }`}
               title={
@@ -332,7 +305,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Incidents / Alerts Button */}
           <button
             onClick={onOpenIncidents}
-            className={`flex items-center gap-2 px-3 py-1.5 text-xs font-medium transition-all ${
+            className={`inline-flex items-center justify-center gap-2 h-7 px-3 text-xs font-medium transition-all ${
               activeProductiveCount > 0
                 ? 'theme-status-critical'
                 : activeIncidentsCount > 0
@@ -341,15 +314,15 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
             title="Abrir panel de Incidentes Correlacionados y Diagnóstico Eléctrico"
           >
-            <AlertTriangle className="w-3.5 h-3.5" />
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden sm:inline">Eventos</span>
             {activeProductiveCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold theme-status-critical">
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] leading-none font-mono font-bold theme-status-critical">
                 {activeProductiveCount} PROD
               </span>
             )}
             {activeSupportCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold theme-status-warning">
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] leading-none font-mono font-bold theme-status-warning">
                 {activeSupportCount}
               </span>
             )}
@@ -357,22 +330,28 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Perfil / sesion del usuario autenticado */}
           {user && (
-            <div className="relative">
+            <div className="relative pl-1">
               <button
                 type="button"
                 onClick={() => setIsUserMenuOpen((v) => !v)}
-                className="flex items-center gap-2 px-2 py-1.5 theme-surface-subtle transition-all cursor-pointer"
-                style={{ borderRadius: 'var(--radius-button)' }}
+                className="inline-flex items-center gap-2.5 h-10 px-3 theme-card-elevated transition-all cursor-pointer"
+                style={{
+                  borderRadius: 'var(--radius-button)',
+                  borderColor: 'var(--accent-border)',
+                  boxShadow: '0 0 12px var(--accent-soft)',
+                }}
                 title="Sesión iniciada"
                 aria-haspopup="menu"
                 aria-expanded={isUserMenuOpen}
               >
-                <UserCircle className="w-4 h-4 theme-text-accent shrink-0" />
+                <span className="w-6 h-6 rounded-full inline-flex items-center justify-center theme-pill-accent shrink-0">
+                  <UserCircle className="w-4 h-4" />
+                </span>
                 <span className="hidden sm:flex flex-col text-left leading-tight">
                   <span className="text-[11px] font-semibold theme-text-primary max-w-[130px] truncate">
                     {user.displayName}
                   </span>
-                  <span className="text-[9px] font-mono uppercase tracking-wide theme-text-muted">
+                  <span className="text-[9px] font-mono uppercase tracking-wider theme-text-accent">
                     {user.roleLabel}
                   </span>
                 </span>

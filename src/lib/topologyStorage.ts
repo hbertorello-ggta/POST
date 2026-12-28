@@ -497,7 +497,7 @@ export function mergeLiveDeviceStatusIntoNodes(
 ): TopologyNode[] {
   const byId = new Map(siteDevices.map((d) => [d.id, d]));
   let changed = false;
-  const next = nodes.map((node) => {
+  const withDeviceStatus = nodes.map((node) => {
     if (!node.deviceId) return node;
     const dev = byId.get(node.deviceId);
     if (!dev) return node;
@@ -533,7 +533,40 @@ export function mergeLiveDeviceStatusIntoNodes(
     changed = true;
     return merged;
   });
-  return changed ? next : nodes;
+
+  const childrenByRack = new Map<string, TopologyNode[]>();
+  for (const node of withDeviceStatus) {
+    if (!node.parentRackId) continue;
+    const list = childrenByRack.get(node.parentRackId) ?? [];
+    list.push(node);
+    childrenByRack.set(node.parentRackId, list);
+  }
+
+  const finalNodes = withDeviceStatus.map((node) => {
+    if (node.kind !== 'rack' && node.type !== 'rack') return node;
+    const children = childrenByRack.get(node.id) ?? [];
+    let aggregated: OperationalStatus = 'normal';
+    if (children.some((c) => c.status === 'critical')) {
+      aggregated = 'critical';
+    } else if (
+      children.some(
+        (c) =>
+          c.status === 'warning' ||
+          c.status === 'degraded' ||
+          c.status === 'high' ||
+          c.status === 'medium'
+      )
+    ) {
+      aggregated = 'warning';
+    } else if (children.length === 0) {
+      aggregated = node.status;
+    }
+    if (aggregated === node.status) return node;
+    changed = true;
+    return { ...node, status: aggregated };
+  });
+
+  return changed ? finalNodes : nodes;
 }
 
 export function formatZabbixReadingValue(

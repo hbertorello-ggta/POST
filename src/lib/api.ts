@@ -34,6 +34,7 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const isAuthEndpoint = url.startsWith('/api/auth/');
   url = apiUrl(url);
   const method = (init.method ?? 'GET').toUpperCase();
   const headers = new Headers(init.headers);
@@ -54,7 +55,7 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
       body = null;
     }
   }
-  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+  if (res.status === 401 && !isAuthEndpoint) {
     try {
       window.dispatchEvent(new CustomEvent('post:session-expired'));
     } catch {

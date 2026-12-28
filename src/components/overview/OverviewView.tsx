@@ -20,8 +20,6 @@ interface OverviewViewProps {
   onSelectSite: (siteId: string) => void;
   onSelectGlobalArea: (areaId: FunctionalAreaId) => void;
   onOpenSettings?: () => void;
-  // A-06: sites need device counts for weighted availability
-  globalDeviceCountsBySite?: Record<string, number>;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
@@ -31,7 +29,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onSelectSite,
   onSelectGlobalArea,
   onOpenSettings,
-  globalDeviceCountsBySite, // A-06: device counts for weighted availability
 }) => {
   const globalNavAreas = functionalAreas.filter((a) => a.id !== 'infraestructura');
 

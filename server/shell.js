@@ -4,9 +4,14 @@
  * El proceso de la API corre como www-data; los comandos heredan ese usuario.
  * Hay sudo sin contrasena para operaciones de deploy (ver README).
  */
+import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 
 const DEFAULT_CWD = '/var/www/post';
+
+function resolveDefaultCwd() {
+  return existsSync(DEFAULT_CWD) ? DEFAULT_CWD : process.cwd();
+}
 
 function clip(text, maxChars) {
   if (text.length <= maxChars) return text;
@@ -15,7 +20,7 @@ function clip(text, maxChars) {
 }
 
 /** Ejecuta un comando en bash y devuelve salida, error y codigo. Nunca tira excepcion. */
-export function runShell(command, { timeoutMs = 120000, cwd = DEFAULT_CWD, maxChars = 8000 } = {}) {
+export function runShell(command, { timeoutMs = 120000, cwd = resolveDefaultCwd(), maxChars = 8000 } = {}) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     let stdout = '';

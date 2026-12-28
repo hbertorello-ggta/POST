@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronRight, Home, Building2, Layers, Cpu, Server, Palette, Settings } from 'lucide-react';
+import { Bot, ChevronRight, Home, Building2, Layers, Cpu, Server, Palette, Settings } from 'lucide-react';
 import { Site, FunctionalArea, DeviceCategory, Device } from '../../types/monitoring';
 
 interface BreadcrumbsProps {
@@ -11,6 +11,7 @@ interface BreadcrumbsProps {
   isTopologyView?: boolean;
   isThemesView?: boolean;
   isSettingsView?: boolean;
+  isChatView?: boolean;
   onNavigateHome: () => void;
   onNavigateSite?: (siteId: string) => void;
   onNavigateArea?: (areaId: string) => void;
@@ -26,6 +27,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
   isTopologyView,
   isThemesView,
   isSettingsView,
+  isChatView,
   onNavigateHome,
   onNavigateSite,
   onNavigateArea,
@@ -65,6 +67,17 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
           </>
         )}
 
+        {/* Chat / Assistant View indicator */}
+        {isChatView && (
+          <>
+            <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
+            <span className="flex items-center gap-1.5 theme-text-accent font-semibold shrink-0">
+              <Bot className="w-3.5 h-3.5" />
+              <span>Asistente</span>
+            </span>
+          </>
+        )}
+
         {/* Global Area View indicator */}
         {isGlobalAreaView && currentArea && (
           <>
@@ -77,7 +90,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
         )}
 
         {/* Site Segment */}
-        {!isGlobalAreaView && !isThemesView && !isSettingsView && currentSite && (
+        {!isGlobalAreaView && !isThemesView && !isSettingsView && !isChatView && currentSite && (
           <>
             <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
             <button
@@ -106,7 +119,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
         )}
 
         {/* Functional Area Segment */}
-        {!isGlobalAreaView && !isTopologyView && !isThemesView && !isSettingsView && currentArea && (
+        {!isGlobalAreaView && !isTopologyView && !isThemesView && !isSettingsView && !isChatView && currentArea && (
           <>
             <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
             <button

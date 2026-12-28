@@ -5,7 +5,6 @@ import {
   IncidentCorrelation,
   Site,
   Device,
-  OperationalStatus,
 } from '../../types/monitoring';
 import { StatusBadge } from '../common/StatusBadge';
 import { DeviceIcon } from '../common/DeviceIcon';
@@ -14,13 +13,7 @@ import {
   AlertTriangle,
   AlertOctagon,
   Zap,
-  Radio,
   Shield,
-  Layers,
-  ArrowRight,
-  CheckCircle2,
-  HelpCircle,
-  Clock,
   ExternalLink,
   ChevronRight,
   Filter,
@@ -111,7 +104,7 @@ const DrawerContent: React.FC<IncidentCorrelationDrawerProps> = ({
         site: sites.find((s) => s.id === d.siteId),
       }))
     )
-    .sort((a, b) => (a.status === 'active' ? -1 : 1));
+    .sort((a) => (a.status === 'active' ? -1 : 1));
 
   return (
     <motion.div

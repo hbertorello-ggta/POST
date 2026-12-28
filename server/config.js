@@ -3,6 +3,7 @@ const bool = (v, d) => (v === undefined || v === '' ? d : ['1', 'true', 'yes'].i
 export const config = {
   port: Number(process.env.PORT ?? 4000),
   host: process.env.HOST ?? '0.0.0.0',
+  trustProxy: process.env.TRUST_PROXY ?? 'loopback',
   databaseUrl: process.env.DATABASE_URL,
   zabbix: {
     url: process.env.ZABBIX_URL,

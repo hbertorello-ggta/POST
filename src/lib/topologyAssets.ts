@@ -1,6 +1,7 @@
 import { DeviceType, TopologyNode } from '../types/monitoring';
 
 export type TopologySpriteCategory =
+  | 'rack'
   | 'network'
   | 'wireless'
   | 'cctv'
@@ -23,6 +24,7 @@ export interface TopologySprite {
 }
 
 export const TOPOLOGY_SPRITE_CATEGORY_LABEL: Record<TopologySpriteCategory, string> = {
+  rack: 'Racks y gabinetes',
   network: 'Red y switching',
   wireless: 'WiFi y enlaces',
   cctv: 'CCTV',
@@ -41,6 +43,42 @@ export const TOPOLOGY_SPRITE_CATEGORY_LABEL: Record<TopologySpriteCategory, stri
  * proporción creíble sobre el plano (switch ancho y bajo, server alto, etc.).
  */
 export const TOPOLOGY_SPRITES: TopologySprite[] = [
+  {
+    key: 'rack-network-cabinet',
+    label: 'Rack comunicaciones 24U',
+    file: '/equipment/rack-network-cabinet.png',
+    width: 158,
+    height: 250,
+    displayWidth: 74,
+    category: 'rack',
+  },
+  {
+    key: 'rack-wall-mount',
+    label: 'Rack mural compacto 12U',
+    file: '/equipment/rack-wall-mount.png',
+    width: 205,
+    height: 210,
+    displayWidth: 74,
+    category: 'rack',
+  },
+  {
+    key: 'rack-open-frame',
+    label: 'Rack abierto 2 postes',
+    file: '/equipment/rack-open-frame.png',
+    width: 130,
+    height: 270,
+    displayWidth: 66,
+    category: 'rack',
+  },
+  {
+    key: 'rack-datacenter-42u',
+    label: 'Rack datacenter 42U',
+    file: '/equipment/rack-datacenter-42u.png',
+    width: 140,
+    height: 280,
+    displayWidth: 76,
+    category: 'rack',
+  },
   {
     key: 'switch-24-port',
     label: 'Switch 24 puertos',
@@ -316,6 +354,7 @@ export const TOPOLOGY_SPRITES: TopologySprite[] = [
 const SPRITE_BY_KEY = new Map(TOPOLOGY_SPRITES.map((sprite) => [sprite.key, sprite]));
 
 const CATEGORY_ORDER: TopologySpriteCategory[] = [
+  'rack',
   'network',
   'wireless',
   'cctv',
@@ -377,6 +416,7 @@ const TYPE_DEFAULT_SPRITE: Partial<Record<DeviceType, string>> = {
   scale: 'touchscreen-terminal',
   datalogic: 'touchscreen-terminal',
   prod_device: 'touchscreen-terminal',
+  rack: 'rack-network-cabinet',
 };
 
 /**
@@ -441,6 +481,11 @@ export function resolveNodeSprite(node: SpriteNode): TopologySprite {
       return pick('firewall-appliance');
     case 'router':
       return pick('wireless-router');
+    case 'rack':
+      if (has(/mural|pared|wall|12u|9u/)) return pick('rack-wall-mount');
+      if (has(/abierto|2 postes|open/)) return pick('rack-open-frame');
+      if (has(/42u|datacenter|servidor/)) return pick('rack-datacenter-42u');
+      return pick('rack-network-cabinet');
     default: {
       const fallbackKey = TYPE_DEFAULT_SPRITE[node.type];
       return fallbackKey ? pick(fallbackKey) : FALLBACK_SPRITE;

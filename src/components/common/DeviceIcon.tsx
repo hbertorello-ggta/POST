@@ -28,6 +28,7 @@ interface DeviceIconProps {
 
 export const DeviceIcon: React.FC<DeviceIconProps> = ({ type, className = 'w-4 h-4' }) => {
   switch (type) {
+    case 'rack':
     case 'esxi':
       return <Layers className={className} />;
     case 'server':

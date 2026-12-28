@@ -47,6 +47,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const applySession = useCallback((next: SessionPayload | null) => {
     setSession(next);
     setCsrfToken(next ? next.csrfToken : null);
+    if (!next && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem('post-zabbix-poll-interval');
+      } catch {
+        // ignore storage errors
+      }
+    }
   }, []);
 
   const refresh = useCallback(async () => {

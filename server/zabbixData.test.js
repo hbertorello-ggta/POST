@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createQueryCache } from './db.js';
 import {
   extractSiteCode,
   mapHostClassification,
@@ -7,6 +8,8 @@ import {
   computeHostStatus,
   buildCorrelatedIncidents,
   fetchHostDetailTelemetry,
+  fetchLiveDashboard,
+  fetchHostHistory,
 } from './zabbixData.js';
 
 const cats = [
@@ -151,4 +154,95 @@ test('fetchHostDetailTelemetry devuelve todos los servicios con itemid/key y mas
   assert.equal(detail.telemetry.services[17].key, 'service.info["Svc18",state]');
   assert.equal(detail.telemetry.services[17].status, 'stopped');
   assert.equal(detail.items.length, 85);
+});
+
+test('fetchLiveDashboard no marca sitios como critical si los hosts core estan normales', async () => {
+  const fakeZabbix = {
+    cached: async (_k, _ttl, fn) => fn(),
+    rpc: async (method) => {
+      if (method === 'host.get') {
+        return [
+          {
+            hostid: '200',
+            host: 'fw-plr',
+            name: 'FW-PLR',
+            status: '0',
+            tags: [{ tag: 'sitio', value: 'PLR' }, { tag: 'network' }, { tag: 'firewall' }],
+            interfaces: [{ ip: '10.0.0.1', type: '1', main: '1', available: '1', error: '' }],
+          },
+          {
+            hostid: '201',
+            host: 'srv-plr',
+            name: 'SRV-PLR',
+            status: '0',
+            tags: [{ tag: 'sitio', value: 'PLR' }, { tag: 'servidor', value: 'windows' }],
+            interfaces: [{ ip: '10.0.0.2', type: '1', main: '1', available: '1', error: '' }],
+          },
+        ];
+      }
+      if (method === 'item.get') {
+        return [
+          { hostid: '200', itemid: '1', key_: 'icmpping', lastvalue: '1', units: '', lastclock: '1796298700' },
+          { hostid: '201', itemid: '2', key_: 'icmpping', lastvalue: '1', units: '', lastclock: '1796298700' },
+        ];
+      }
+      return [];
+    },
+  };
+  const snap = await fetchLiveDashboard(fakeZabbix, {
+    dbSites: [{ code: 'PLR', name: 'Pilar', location: 'Pilar', active: true, sort_order: 1 }],
+    categories: cats,
+    userSiteCodes: ['PLR'],
+  });
+  assert.equal(snap.sites.length, 1);
+  assert.equal(snap.sites[0].status, 'normal');
+  assert.equal(snap.sites[0].availability, 100);
+});
+
+test('fetchHostHistory alinea la serie secundaria por timestamp y no por indice', async () => {
+  const fakeZabbix = {
+    cached: async (_k, _ttl, fn) => fn(),
+    rpc: async (method, params) => {
+      if (method === 'item.get') {
+        return [
+          { itemid: '10', name: 'CPU', key_: 'system.cpu.util', units: '%', value_type: '0', lastvalue: '25' },
+          { itemid: '11', name: 'RAM', key_: 'vm.memory.size[pused]', units: '%', value_type: '0', lastvalue: '55' },
+        ];
+      }
+      if (method === 'history.get') {
+        if (params.itemids[0] === '10') {
+          return [
+            { clock: '1000', value: '10' },
+            { clock: '2000', value: '20' },
+            { clock: '3000', value: '30' },
+          ];
+        }
+        return [
+          { clock: '995', value: '40' },
+          { clock: '3005', value: '80' },
+        ];
+      }
+      return [];
+    },
+  };
+  const res = await fetchHostHistory(fakeZabbix, '123', '24h');
+  assert.equal(res.points.length, 3);
+  assert.equal(res.points[0].secondary, 40);
+  assert.equal(res.points[2].secondary, 80);
+});
+
+test('createQueryCache no cachea promesas rechazadas', async () => {
+  let calls = 0;
+  const fakePool = {
+    query: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('DB transitorio');
+      return { rows: [{ ok: true }] };
+    },
+  };
+  const cache = createQueryCache(fakePool);
+  await assert.rejects(() => cache.cachedQuery('SELECT 1', []), /DB transitorio/);
+  const second = await cache.cachedQuery('SELECT 1', []);
+  assert.deepEqual(second.rows, [{ ok: true }]);
+  assert.equal(calls, 2);
 });

@@ -37,7 +37,8 @@ export type DeviceType =
   | 'pserver'
   | 'pdu'
   | 'cooling'
-  | 'border';
+  | 'border'
+  | 'rack';
 
 export type MetricPeriod = '1h' | '6h' | '24h' | '7d' | '30d';
 
@@ -256,6 +257,10 @@ export interface TopologyNode {
   shortLabel?: string;
   /** Override manual del sprite isométrico (catálogo de nodos_topologia). */
   spriteKey?: string;
+  /** Tipo estructural del nodo: 'rack' actúa como contenedor multinodo. */
+  kind?: 'host' | 'logical' | 'rack';
+  /** Si el nodo vive dentro de un rack multinodo, ID del rack contenedor. */
+  parentRackId?: string;
 }
 
 export interface TopologyLink {

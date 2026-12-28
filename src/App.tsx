@@ -10,11 +10,8 @@ import {
   MonitoringConfig,
 } from './types/monitoring';
 import {
-  SITES,
   FUNCTIONAL_AREAS,
   CATEGORIES,
-  DEVICES,
-  ACTIVE_INCIDENTS,
 } from './data/mockData';
 import { Navbar } from './components/layout/Navbar';
 import { Breadcrumbs } from './components/layout/Breadcrumbs';
@@ -47,6 +44,8 @@ import {
   fetchRemoteMonitoringConfig,
   saveRemoteMonitoringConfig,
   useZabbixLive,
+  ZABBIX_POLL_INTERVAL_MS,
+  ZabbixPollInterval,
 } from './lib/zabbixApi';
 import { normalizeSiteCode } from './constants/sitesDictionary';
 import {
@@ -59,11 +58,28 @@ import {
 
 type ViewMode = 'overview' | 'site_detail' | 'global_area' | 'topology' | 'themes' | 'settings' | 'chat';
 
+const POLL_STORAGE_KEY = 'post-zabbix-poll-interval';
+const VALID_POLL_INTERVALS = new Set<ZabbixPollInterval>(['1m', '5m', '10m', 'off']);
+
+function readSessionPollInterval(): ZabbixPollInterval {
+  if (typeof window === 'undefined') return '5m';
+  try {
+    const raw = window.sessionStorage.getItem(POLL_STORAGE_KEY) as ZabbixPollInterval | null;
+    if (raw && VALID_POLL_INTERVALS.has(raw)) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return '5m';
+}
+
 export default function App() {
   const { session, can, logout } = useAuth();
   const authorizedSiteCodes = session?.sites ?? null;
-  const isSiteAuthorized = (code: string): boolean =>
-    !authorizedSiteCodes || authorizedSiteCodes.includes(code.toUpperCase());
+  const isSiteAuthorized = useCallback(
+    (code: string): boolean =>
+      !authorizedSiteCodes || authorizedSiteCodes.includes(code.toUpperCase()),
+    [authorizedSiteCodes]
+  );
   const canViewSettings =
     can('monitoring.scope.configure') ||
     can('users.view') ||
@@ -76,19 +92,32 @@ export default function App() {
   const [selectedAreaId, setSelectedAreaId] = useState<FunctionalAreaId>('infraestructura');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | undefined>(undefined);
 
-  // Data freshness pause state (F-08)
-  const [isPaused, setIsPaused] = useState(false);
+  // Intervalo de sincronizacion con Zabbix (por defecto 5m; solo vive durante la sesion de navegacion)
+  const [pollInterval, setPollInterval] = useState<ZabbixPollInterval>(readSessionPollInterval);
+  const lastActivePollRef = useRef<Exclude<ZabbixPollInterval, 'off'>>(
+    pollInterval === 'off' ? '5m' : pollInterval
+  );
+  const isPaused = pollInterval === 'off';
+
+  const handleChangePollInterval = useCallback((next: ZabbixPollInterval) => {
+    setPollInterval(next);
+    if (next !== 'off') lastActivePollRef.current = next;
+    try {
+      window.sessionStorage.setItem(POLL_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   // Global Command Palette state (F-07)
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
 
-  // Toggle pause state for Zabbix polling
-  const handleTogglePause = () => {
-    setIsPaused((prev) => !prev);
-  };
+  // Toggle pause state for Zabbix polling (usado desde Command Palette)
+  const handleTogglePause = useCallback(() => {
+    handleChangePollInterval(isPaused ? lastActivePollRef.current : 'off');
+  }, [handleChangePollInterval, isPaused]);
 
-  // Open/close palette handlers
-  const handleOpenPalette = () => setIsPaletteOpen(true);
+  // Close palette handler
   const handleClosePalette = () => setIsPaletteOpen(false);
 
   // Ctrl+K global keyboard shortcut (F-07)
@@ -105,8 +134,19 @@ export default function App() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Real-time Zabbix polling (every 15s) - respects pause state for F-08
-  const zabbix = useZabbixLive(15_000, isPaused);
+  // Real-time Zabbix polling (por defecto 5m, configurable desde Navbar)
+  const zabbix = useZabbixLive(ZABBIX_POLL_INTERVAL_MS[pollInterval], false);
+
+  const handleLogout = useCallback(() => {
+    try {
+      window.sessionStorage.removeItem(POLL_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setPollInterval('5m');
+    lastActivePollRef.current = '5m';
+    void logout();
+  }, [logout]);
 
   // Monitoring Scope Configuration (Stage 1: Sites, Stage 2: Hosts, persisted in localStorage + PostgreSQL)
   const [monitoringConfig, setMonitoringConfig] = useState<MonitoringConfig>(() =>
@@ -140,18 +180,18 @@ export default function App() {
   }, [zabbix.data?.userSites]);
 
   const sourceSites = useMemo(
-    () => (zabbix.data ? zabbix.data.sites : zabbix.error ? SITES : []),
-    [zabbix.data, zabbix.error]
+    () => (zabbix.data ? zabbix.data.sites : []),
+    [zabbix.data]
   );
 
   const sourceDevices = useMemo(
-    () => (zabbix.data ? zabbix.data.devices : zabbix.error ? DEVICES : []),
-    [zabbix.data, zabbix.error]
+    () => (zabbix.data ? zabbix.data.devices : []),
+    [zabbix.data]
   );
 
   const sourceIncidents = useMemo(
-    () => (zabbix.data ? zabbix.data.incidents : zabbix.error ? ACTIVE_INCIDENTS : []),
-    [zabbix.data, zabbix.error]
+    () => (zabbix.data ? zabbix.data.incidents : []),
+    [zabbix.data]
   );
 
   const extraApiSiteCodes = useMemo(
@@ -241,6 +281,7 @@ export default function App() {
   // Modal & Drawer states
   const [selectedDeviceForModal, setSelectedDeviceForModal] = useState<Device | null>(null);
   const [isIncidentsDrawerOpen, setIsIncidentsDrawerOpen] = useState(false);
+  const [hasOpenedIncidentsDrawer, setHasOpenedIncidentsDrawer] = useState(false);
 
   // Floating Windows state
   const [floatingWindows, setFloatingWindows] = useState<FloatingWindowItem[]>([]);
@@ -392,6 +433,7 @@ export default function App() {
     overview: 0,
     themes: 1,
     settings: 1,
+    chat: 1,
     global_area: 1,
     site_detail: 1,
     topology: 2,
@@ -452,12 +494,13 @@ export default function App() {
               }
             : null
         }
-        onLogout={() => void logout()}
+        onLogout={handleLogout}
         activeIncidentsCount={enabledIncidents.length}
         activeProductiveCount={productiveCount}
         activeSupportCount={supportAlertsCount}
         onOpenIncidents={() => {
           sound.playClick();
+          setHasOpenedIncidentsDrawer(true);
           setIsIncidentsDrawerOpen(true);
         }}
         floatingWindowsCount={floatingWindows.length}
@@ -468,13 +511,13 @@ export default function App() {
         onSelectSite={handleSelectSite}
         isSoundEnabled={isSoundEnabled}
         onToggleSound={handleToggleSound}
-        isPaused={isPaused}
-        onTogglePause={handleTogglePause}
         zabbixLive={{
           isLive: zabbix.isLive,
           isRefreshing: zabbix.isRefreshing,
           lastSyncAt: zabbix.lastSyncAt,
           error: zabbix.error,
+          pollInterval,
+          onChangePollInterval: handleChangePollInterval,
           onRefresh: () => void zabbix.refresh(true),
         }}
       />
@@ -488,6 +531,7 @@ export default function App() {
         isTopologyView={viewMode === 'topology'}
         isThemesView={viewMode === 'themes'}
         isSettingsView={viewMode === 'settings'}
+        isChatView={viewMode === 'chat'}
         onNavigateHome={handleNavigateHome}
         onNavigateSite={handleSelectSite}
         onNavigateArea={(areaId: string) => {
@@ -504,7 +548,7 @@ export default function App() {
         >
           <span>
             <strong>Conexión Zabbix interrumpida:</strong> {zabbix.error}.{' '}
-            {zabbix.data ? 'Mostrando última lectura en caché.' : 'Mostrando datos locales de respaldo.'}
+            {zabbix.data ? 'Mostrando última lectura en caché.' : 'Esperando reconexión con Zabbix.'}
           </span>
           <button
             type="button"
@@ -519,7 +563,9 @@ export default function App() {
       {/* Compact Left Sidebar */}
       <GlassSidebar
         activeSection={
-          viewMode === 'themes'
+          viewMode === 'chat'
+            ? 'asistente'
+            : viewMode === 'themes'
             ? 'tema'
             : viewMode === 'settings'
             ? 'configuracion'
@@ -573,13 +619,16 @@ export default function App() {
                 sites={visibleConfiguredSites}
                 functionalAreas={FUNCTIONAL_AREAS}
                 deviceCountsBySite={deviceCountsBySite}
-                globalDeviceCountsBySite={deviceCountsBySite} // A-06: for weighted availability
                 onSelectSite={handleSelectSite}
                 onSelectGlobalArea={handleSelectGlobalArea}
-                onOpenSettings={() => {
-                  sound.playClick();
-                  setViewMode('settings');
-                }}
+                onOpenSettings={
+                  canViewSettings || can('users.view')
+                    ? () => {
+                        sound.playClick();
+                        setViewMode('settings');
+                      }
+                    : undefined
+                }
               />
             )}
 
@@ -683,60 +732,66 @@ export default function App() {
       </AnimatePresence>
 
       {/* Drawer: Incident Correlation, Root Cause & Power/UPS Assessment */}
-      <Suspense fallback={<DrawerLoadingFallback />}>
-        <IncidentCorrelationDrawer
-          isOpen={isIncidentsDrawerOpen}
-          onClose={() => setIsIncidentsDrawerOpen(false)}
-          incidents={enabledIncidents}
-          sites={visibleResolvableSites}
-          devices={enabledDevices}
-          onSelectDevice={handleOpenDeviceDetail}
-          onSelectSite={handleSelectSite}
-        />
-      </Suspense>
+      {(hasOpenedIncidentsDrawer || isIncidentsDrawerOpen) && (
+        <Suspense fallback={<DrawerLoadingFallback />}>
+          <IncidentCorrelationDrawer
+            isOpen={isIncidentsDrawerOpen}
+            onClose={() => setIsIncidentsDrawerOpen(false)}
+            incidents={enabledIncidents}
+            sites={visibleResolvableSites}
+            devices={enabledDevices}
+            onSelectDevice={handleOpenDeviceDetail}
+            onSelectSite={handleSelectSite}
+          />
+        </Suspense>
+      )}
 
       {/* Floating Draggable Diagnostic Windows Layer */}
-      <Suspense fallback={<div />}>
-        <FloatingWindowManager
-          windows={syncedFloatingWindows}
-          onCloseWindow={handleCloseFloatingWindow}
-          onToggleMinimize={handleToggleMinimizeFloatingWindow}
-          onUpdatePosition={(id: string, x: number, y: number) => {
-            setFloatingWindows((prev) =>
-              prev.map((w) => (w.id === id ? { ...w, x, y } : w))
-            );
-          }}
-          onUpdatePeriod={(id: string, period: MetricPeriod) => {
-            setFloatingWindows((prev) =>
-              prev.map((w) => (w.id === id ? { ...w, period } : w))
-            );
-          }}
-          onOpenDeviceDetail={handleOpenDeviceDetail}
-        />
-      </Suspense>
+      {floatingWindows.length > 0 && (
+        <Suspense fallback={<div />}>
+          <FloatingWindowManager
+            windows={syncedFloatingWindows}
+            onCloseWindow={handleCloseFloatingWindow}
+            onToggleMinimize={handleToggleMinimizeFloatingWindow}
+            onUpdatePosition={(id: string, x: number, y: number) => {
+              setFloatingWindows((prev) =>
+                prev.map((w) => (w.id === id ? { ...w, x, y } : w))
+              );
+            }}
+            onUpdatePeriod={(id: string, period: MetricPeriod) => {
+              setFloatingWindows((prev) =>
+                prev.map((w) => (w.id === id ? { ...w, period } : w))
+              );
+            }}
+            onOpenDeviceDetail={handleOpenDeviceDetail}
+          />
+        </Suspense>
+      )}
 
       {/* Global Command Palette (F-07) */}
-      <Suspense fallback={<div />}>
-        <GlobalCommandPalette
-          isOpen={isPaletteOpen}
-          onClose={handleClosePalette}
-          devices={enabledDevices}
-          sites={visibleConfiguredSites}
-          enabledSites={monitoringConfig.enabledSites as SiteId[]}
-          enabledAreas={FUNCTIONAL_AREAS.map((a) => a.id) as FunctionalAreaId[]}
-          onSelectDevice={handleOpenDeviceDetail}
-          onSelectSite={handleSelectSite}
-          onNavigateHome={handleNavigateHome}
-          onNavigateGlobalArea={handleSelectGlobalArea}
-          onOpenSettings={() => {
-            sound.playClick();
-            setViewMode('settings');
-          }}
-          onTogglePause={handleTogglePause}
-          isPaused={isPaused}
-          isLive={zabbix.isLive}
-        />
-      </Suspense>
+      {isPaletteOpen && (
+        <Suspense fallback={<div />}>
+          <GlobalCommandPalette
+            isOpen={isPaletteOpen}
+            onClose={handleClosePalette}
+            devices={enabledDevices}
+            sites={visibleConfiguredSites}
+            enabledSites={monitoringConfig.enabledSites as SiteId[]}
+            enabledAreas={FUNCTIONAL_AREAS.map((a) => a.id) as FunctionalAreaId[]}
+            onSelectDevice={handleOpenDeviceDetail}
+            onSelectSite={handleSelectSite}
+            onNavigateHome={handleNavigateHome}
+            onNavigateGlobalArea={handleSelectGlobalArea}
+            onOpenSettings={() => {
+              sound.playClick();
+              setViewMode('settings');
+            }}
+            onTogglePause={handleTogglePause}
+            isPaused={isPaused}
+            isLive={zabbix.isLive}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

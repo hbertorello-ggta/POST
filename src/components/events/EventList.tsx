@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { DeviceEvent, OperationalStatus } from '../../types/monitoring';
-import { AlertTriangle, Filter, Search, Download, X, ChevronDown, ChevronUp } from 'lucide-react';
+import { AlertTriangle, Search, Download, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 interface EventListProps {
@@ -160,7 +160,7 @@ export function EventList({
           <div className="relative">
             <select
               value={selectedSeverity}
-              onChange={(e) => setSelectedSeverity(e.target.value as any)}
+              onChange={(e) => setSelectedSeverity(e.target.value as 'all' | OperationalStatus)}
               className="appearance-none px-2 py-1 text-xs font-mono rounded theme-card border border-slate-700/60 bg-slate-800/60 pr-6 hover:bg-slate-700/60"
             >
               <option value="all">Todos</option>
@@ -175,7 +175,7 @@ export function EventList({
           <div className="relative">
             <select
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value as any)}
+              onChange={(e) => setSelectedStatus(e.target.value as 'all' | 'active' | 'resolved')}
               className="appearance-none px-2 py-1 text-xs font-mono rounded theme-card border border-slate-700/60 bg-slate-800/60 pr-6 hover:bg-slate-700/60"
             >
               <option value="all">Todos</option>
